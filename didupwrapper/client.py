@@ -16,9 +16,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -28,6 +30,7 @@ from .auth import (
     Credenziali,
     SessioneToken,
     _random_string,
+    _senza_query,
     formatta_data,
     recupera_versione_app,
 )
@@ -41,6 +44,7 @@ from .endpoints import (
 )
 from .exceptions import DiDUPError, NetworkError, from_response, from_transport_error
 from .models import (
+    Allegato,
     ComunicazioneBacheca,
     DashboardResponse,
     Docente,
@@ -56,6 +60,7 @@ from .models import (
 )
 
 if TYPE_CHECKING:
+    from .endpoints.bacheca import SeEsiste
     from .models import FileBachecaAlunno
 
 __all__ = ["DiDUPClient", "DiDUPClientSync", "Profilo"]
@@ -72,6 +77,10 @@ _TIMEOUT_DEFAULT = 60.0
 _STATUS_RITENTABILI = frozenset({502, 503, 504})
 # Attesa prima del primo nuovo tentativo; raddoppia a ogni giro (1s, 2s, 4s...).
 _ATTESA_RITENTATIVO = 1.0
+
+# Gli allegati si scrivono su disco a blocchi, senza tenerli tutti in memoria.
+_BLOCCO_DOWNLOAD = 64 * 1024
+_MAX_REDIRECT_DOWNLOAD = 5
 
 _LOGIN_PATH = "login"
 _PROFILO_PATH = "profilo"
@@ -90,7 +99,7 @@ class Profilo:
     """
 
     indice: int
-    token: str | None
+    token: str | None = field(repr=False)
     cod_min: str | None
     nome: str = ""
     cognome: str = ""
@@ -434,6 +443,80 @@ class DiDUPClient:
             raise DiDUPError(dati.get("msg") or "Richiesta DiDUP non riuscita", payload=dati)
 
     # ------------------------------------------------------------------ #
+    # Download degli allegati                                            #
+    # ------------------------------------------------------------------ #
+    async def _url_allegato_bacheca(self, uid: str) -> str:
+        """Chiede ad Argo l'URL temporaneo da cui scaricare un allegato di bacheca."""
+        dashboard = await self.get_dashboard()
+        endpoint = self._config.download_allegato_bacheca_url
+        dati = await self._post(endpoint, json={"uid": uid, "pkScheda": dashboard.pk})
+        self._verifica_success(dati)
+        url = dati.get("url") if isinstance(dati, dict) else None
+        if not isinstance(url, str) or not url.strip():
+            raise DiDUPError(
+                "Argo non ha restituito l'URL dell'allegato", payload=dati, request_url=endpoint
+            )
+        return urljoin(endpoint, url.strip())
+
+    def _headers_download(self, url: str) -> dict[str, str]:
+        """Gli header per scaricare un file: i token vanno solo agli host di Argo.
+
+        L'URL lo decide il server e può puntare a uno storage esterno: lì i
+        token non devono arrivare (e un URL già firmato li rifiuterebbe).
+        """
+        host_argo = {
+            urlparse(self._config.api_base_url).hostname,
+            urlparse(self._config.download_allegato_bacheca_url).hostname,
+        }
+        if urlparse(url).hostname not in host_argo:
+            return {}
+        headers = self._headers()
+        headers.pop("content-type", None)
+        headers["accept"] = "*/*"
+        return headers
+
+    async def _scarica_su_file(self, url: str, destinazione: Path) -> None:
+        """Scarica ``url`` in ``destinazione``, che compare solo a download finito."""
+        await self._con_ritentativi(lambda: self._scarica_una_volta(url, destinazione))
+
+    async def _scarica_una_volta(self, url: str, destinazione: Path) -> None:
+        parziale = destinazione.with_name(destinazione.name + ".parziale")
+        try:
+            for _ in range(_MAX_REDIRECT_DOWNLOAD + 1):
+                if urlparse(url).scheme != "https":
+                    raise DiDUPError(
+                        "Download rifiutato: l'allegato non è su HTTPS",
+                        request_url=_senza_query(url),
+                    )
+                async with self._http.stream(
+                    "GET", url, headers=self._headers_download(url)
+                ) as risposta:
+                    # I redirect li seguiamo a mano, per ricalcolare gli header
+                    # a ogni salto invece di portarci dietro i token.
+                    if risposta.is_redirect and risposta.headers.get("location"):
+                        url = urljoin(url, risposta.headers["location"])
+                        continue
+                    if risposta.is_error:
+                        await risposta.aread()
+                        # L'URL di download può essere firmato: niente query negli errori.
+                        raise from_response(risposta, url=_senza_query(url))
+                    file = await asyncio.to_thread(parziale.open, "wb")
+                    try:
+                        async for blocco in risposta.aiter_bytes(_BLOCCO_DOWNLOAD):
+                            await asyncio.to_thread(file.write, blocco)
+                    finally:
+                        await asyncio.to_thread(file.close)
+                await asyncio.to_thread(parziale.replace, destinazione)
+                return
+            raise DiDUPError(
+                "Troppi redirect scaricando l'allegato", request_url=_senza_query(url)
+            )
+        except httpx.TransportError as exc:
+            raise from_transport_error(exc, url=_senza_query(url)) from exc
+        finally:
+            parziale.unlink(missing_ok=True)
+
+    # ------------------------------------------------------------------ #
     # Dashboard                                                          #
     # ------------------------------------------------------------------ #
     async def get_dashboard(self, *, forza_refresh: bool = False) -> DashboardResponse:
@@ -490,6 +573,16 @@ class DiDUPClient:
 
     async def get_bacheca_alunno(self) -> list[FileBachecaAlunno]:
         return await self.bacheca.file_alunno()
+
+    async def scarica_allegati(
+        self,
+        allegati: ComunicazioneBacheca | Iterable[Allegato],
+        cartella: str | Path = ".",
+        *,
+        se_esiste: SeEsiste = "salta",
+    ) -> list[Path]:
+        """Scarica gli allegati di bacheca: vedi :meth:`BachecaEndpoint.scarica_allegati`."""
+        return await self.bacheca.scarica_allegati(allegati, cartella, se_esiste=se_esiste)
 
     async def get_promemoria(self) -> list[Promemoria]:
         return await self.promemoria.lista()
@@ -612,6 +705,15 @@ class DiDUPClientSync:
 
     def get_bacheca_alunno(self) -> list[FileBachecaAlunno]:
         return self._run(self._async.get_bacheca_alunno())
+
+    def scarica_allegati(
+        self,
+        allegati: ComunicazioneBacheca | Iterable[Allegato],
+        cartella: str | Path = ".",
+        *,
+        se_esiste: SeEsiste = "salta",
+    ) -> list[Path]:
+        return self._run(self._async.scarica_allegati(allegati, cartella, se_esiste=se_esiste))
 
     def get_promemoria(self) -> list[Promemoria]:
         return self._run(self._async.get_promemoria())

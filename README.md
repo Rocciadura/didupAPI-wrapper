@@ -183,6 +183,7 @@ Disponibili sia su `DiDUPClient` (con `await`) sia su `DiDUPClientSync`.
 | `get_registro()` | Registro delle lezioni (`list[RegistroLezione]`) |
 | `get_bacheca()` | Comunicazioni in bacheca (`list[ComunicazioneBacheca]`) |
 | `get_bacheca_alunno()` | File della bacheca alunno (`list[FileBachecaAlunno]`) |
+| `scarica_allegati(allegati, cartella=".", se_esiste="salta")` | Scarica gli allegati di bacheca e restituisce i file (`list[Path]`) |
 | `get_promemoria()` | Promemoria dei docenti (`list[Promemoria]`) |
 | `get_fuori_classe()` | Attività fuori classe (`list[FuoriClasse]`) |
 | `get_note_disciplinari()` | Note disciplinari (`list[NotaDisciplinare]`, testo in `nota.testo`) |
@@ -213,6 +214,35 @@ await didup.fuori_classe.online()
 
 Le chiavi primarie restituite da Argo (`pk_materia`, `pk_periodo`, ...) sono
 **stringhe**, non numeri.
+
+### Scaricare gli allegati della bacheca
+
+```python
+for comunicazione in await didup.bacheca.con_allegati():
+    file = await didup.scarica_allegati(comunicazione, "allegati")
+    print(comunicazione.messaggio, "->", [f.name for f in file])
+```
+
+`scarica_allegati` accetta una comunicazione oppure la sua `lista_allegati`,
+crea la cartella se manca e restituisce i percorsi dei file (`pathlib.Path`).
+Con `DiDUPClientSync` è uguale, senza `await`.
+
+`se_esiste` decide cosa fare quando un file c'è già:
+
+| Valore | Cosa succede |
+|---|---|
+| `"salta"` (default) | Il file resta com'è e non viene riscaricato |
+| `"sovrascrivi"` | Viene riscaricato e sostituito |
+| `"rinomina"` | Viene salvato accanto come `nome (2).pdf` |
+
+Il nome del file lo decide il server: viene ripulito da cartelle e caratteri
+non validi, quindi i file finiscono sempre dentro la cartella indicata. Se un
+allegato non si riesce a scaricare gli altri vengono scaricati lo stesso e
+alla fine arriva un `DiDUPError`, con i file `"scaricati"` e gli `"errori"`
+nel `payload`.
+
+L'indirizzo usato per chiedere il download è
+`ArgoConfig.download_allegato_bacheca_url`.
 
 ## Gestione degli errori
 

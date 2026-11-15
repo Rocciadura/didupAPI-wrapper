@@ -12,7 +12,14 @@ import httpx
 import pytest
 import respx
 
-from didupwrapper import AuthError, DashboardPoller, DiDUPClient, DiDUPClientSync, DiDUPError
+from didupwrapper import (
+    AuthError,
+    DashboardPoller,
+    DiDUPClient,
+    DiDUPClientSync,
+    DiDUPError,
+    Profilo,
+)
 from didupwrapper.auth import ArgoConfig, SessioneToken
 
 from .test_models import DASHBOARD_JSON
@@ -321,3 +328,9 @@ def test_client_sync_profili():
         with DiDUPClientSync(config=CONFIG, access_token="fake-oauth-token") as didup:
             assert len(didup.get_profili()) == 2
             assert didup.seleziona_profilo("Anna").indice == 0
+
+
+def test_profilo_repr_senza_token():
+    profilo = Profilo(indice=0, token="tok-segreto", cod_min="SC1", nome="Anna")
+    assert "tok-segreto" not in repr(profilo)
+    assert "Anna" in repr(profilo)

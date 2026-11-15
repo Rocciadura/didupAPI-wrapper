@@ -39,6 +39,9 @@ logger = logging.getLogger("didupwrapper.auth")
 
 APP_BUNDLE_ID = "it.argosoft.didup.famiglia.new"
 _APP_LOOKUP_URL = "https://itunes.apple.com/lookup"
+# La versione arriva da un servizio esterno e finisce in un header HTTP:
+# la accettiamo solo se è fatta di numeri e punti.
+_VERSIONE_VALIDA = re.compile(r"\d+(\.\d+){1,3}")
 
 
 async def recupera_versione_app(
@@ -55,8 +58,11 @@ async def recupera_versione_app(
         risposta = await client.get(_APP_LOOKUP_URL, params={"bundleId": bundle_id})
         risposta.raise_for_status()
         risultati = risposta.json().get("results") or []
-        return risultati[0].get("version") if risultati else None
-    except (httpx.HTTPError, ValueError, KeyError, IndexError):
+        versione = risultati[0].get("version") if risultati else None
+        if isinstance(versione, str) and _VERSIONE_VALIDA.fullmatch(versione):
+            return versione
+        return None
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, AttributeError):
         return None
     finally:
         if chiudi:
@@ -93,6 +99,11 @@ class ArgoConfig:
     oauth_auth_url: str = "https://auth.portaleargo.it/oauth2/auth"
     oauth_token_url: str = "https://auth.portaleargo.it/oauth2/token"
     sso_login_url: str = "https://www.portaleargo.it/auth/sso/login"
+    # Sta su un host diverso dal resto dell'API: risponde con l'URL temporaneo
+    # da cui scaricare l'allegato di una comunicazione di bacheca.
+    download_allegato_bacheca_url: str = (
+        "https://didattica.portaleargo.it/famiglia/api/famiglia/downloadallegatobacheca"
+    )
     client_id: str = "72fd6dea-d0ab-4bb9-8eaa-3ac24c84886c"
     redirect_uri: str = "it.argosoft.didup.famiglia.new://login-callback"
     scopes: tuple[str, ...] = ("openid", "offline", "profile", "user.roles", "argo")
@@ -113,7 +124,7 @@ class Credenziali:
 
     codice_scuola: str
     username: str
-    password: str
+    password: str = field(repr=False)
 
 
 @dataclass
@@ -121,7 +132,7 @@ class LoginLink:
     """L'URL di login OAuth e i valori casuali (PKCE) generati per quel tentativo."""
 
     url: str
-    code_verifier: str
+    code_verifier: str = field(repr=False)
     state: str
     nonce: str
 
@@ -130,12 +141,12 @@ class LoginLink:
 class SessioneToken:
     """Il token OAuth ottenuto al login, con la sua scadenza."""
 
-    access_token: str
-    refresh_token: str | None = None
+    access_token: str = field(repr=False)
+    refresh_token: str | None = field(default=None, repr=False)
     scope: str = ""
     token_type: str = "bearer"
     expires_at: float | None = None  # epoch seconds
-    extra: dict[str, Any] = field(default_factory=dict)
+    extra: dict[str, Any] = field(default_factory=dict, repr=False)
 
     @property
     def is_scaduto(self) -> bool:
@@ -239,6 +250,10 @@ class Autenticatore:
             async def passo(
                 n: int, method: str, url: str, **kwargs: Any
             ) -> httpx.Response:
+                if not url.lower().startswith("https://"):
+                    raise AuthError(
+                        f"Login interrotto: il passaggio verso {_senza_query(url)} non è HTTPS"
+                    )
                 headers = dict(kwargs.pop("headers", None) or {})
                 cookie = cookies.header_per(url)
                 if cookie:
@@ -266,7 +281,7 @@ class Autenticatore:
             # 2) Mandiamo le credenziali, come se compilassimo il form di login.
             body = "&".join(
                 [
-                    f"challenge={challenge}",
+                    f"challenge={quote(challenge, safe='')}",
                     f"client_id={self.config.client_id}",
                     "prefill=false",
                     f"famiglia_customer_code={quote(self.credenziali.codice_scuola, safe='')}",
@@ -620,6 +635,8 @@ class _CookieJar:
                     dominio, solo_host = val.strip().lstrip(".").lower(), False
                 elif chiave == "max-age" and val.strip().lstrip("-").isdigit():
                     cancella = int(val) <= 0
+            if not solo_host and not _host_nel_dominio(host, dominio):
+                continue
             jar = self._cookie.setdefault((dominio, solo_host), {})
             jar.pop(nome, None)
             if not cancella:
@@ -630,10 +647,15 @@ class _CookieJar:
         coppie = [
             f"{nome}={valore}"
             for (dominio, solo_host), jar in self._cookie.items()
-            if host == dominio or (not solo_host and host.endswith("." + dominio))
+            if host == dominio or (not solo_host and _host_nel_dominio(host, dominio))
             for nome, valore in jar.items()
         ]
         return "; ".join(coppie)
+
+
+def _host_nel_dominio(host: str, dominio: str) -> bool:
+    """Vero se ``host`` è ``dominio`` o un suo sottodominio (mai un TLD come ``it``)."""
+    return "." in dominio and (host == dominio or host.endswith("." + dominio))
 
 
 def _location(response: httpx.Response) -> str | None:

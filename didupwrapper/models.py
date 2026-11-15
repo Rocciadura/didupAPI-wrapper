@@ -222,6 +222,7 @@ class Promemoria(DiDUPModel):
 
 
 class ComunicazioneBacheca(DiDUPModel):
+    pk: str = ""
     dat_evento: str = ""
     data: str = ""
     messaggio: str = ""

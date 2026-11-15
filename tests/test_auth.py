@@ -426,3 +426,66 @@ async def test_recupera_versione_app():
 async def test_recupera_versione_app_errore_restituisce_none():
     respx.get("https://itunes.apple.com/lookup").mock(return_value=httpx.Response(503))
     assert await recupera_versione_app() is None
+
+
+def test_i_segreti_non_finiscono_nei_repr():
+    assert "pa&ss word" not in repr(CREDENZIALI)
+    sessione = SessioneToken(
+        "acc-segreto", refresh_token="ref-segreto", extra={"id_token": "id-segreto"}
+    )
+    assert "segreto" not in repr(sessione)
+    link = Autenticatore(CREDENZIALI)._genera_login_link()
+    assert link.code_verifier not in repr(link)
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_passaggio_non_https_interrompe_il_login():
+    rotte = _mock_flusso_sso()
+    rotte["r2"].mock(
+        return_value=_redirect("http://www.portaleargo.it/auth/sso/consent?consent_challenge=c1")
+    )
+    insicuro = respx.get(url__startswith="http://www.portaleargo.it/").mock(
+        return_value=_redirect(URL_FINALE)
+    )
+
+    async with httpx.AsyncClient() as http:
+        with pytest.raises(AuthError, match="non è HTTPS") as info:
+            await Autenticatore(CREDENZIALI).login(http)
+
+    assert not insicuro.called
+    assert "consent_challenge" not in str(info.value)
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_cookie_con_domain_di_un_altro_sito_viene_ignorato():
+    rotte = _mock_flusso_sso()
+    # www.portaleargo.it non può impostare cookie per auth.portaleargo.it né per un TLD.
+    rotte["sso"].mock(
+        return_value=httpx.Response(
+            302,
+            headers=[
+                ("location", URL_2),
+                ("set-cookie", "estraneo=1; Domain=auth.portaleargo.it; Path=/"),
+                ("set-cookie", "tld=1; Domain=it; Path=/"),
+            ],
+        )
+    )
+    _mock_token()
+
+    async with httpx.AsyncClient() as http:
+        await Autenticatore(CREDENZIALI).login(http)
+
+    assert rotte["r2"].calls.last.request.headers["cookie"] == "oauth2_csrf=abc"
+    assert "cookie" not in rotte["r3"].calls.last.request.headers
+
+
+@respx.mock
+@pytest.mark.asyncio
+@pytest.mark.parametrize("versione", ["1.30.0\r\nx-altro: 1", "ultima", "", 130, None, ["1.30"]])
+async def test_recupera_versione_app_scarta_valori_strani(versione):
+    respx.get("https://itunes.apple.com/lookup").mock(
+        return_value=httpx.Response(200, json={"results": [{"version": versione}]})
+    )
+    assert await recupera_versione_app() is None

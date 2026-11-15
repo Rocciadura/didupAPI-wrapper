@@ -105,12 +105,16 @@ def from_transport_error(
     )
 
 
-def from_response(response: httpx.Response) -> DiDUPError:
-    """Dato una risposta di errore, restituisce l'eccezione che le corrisponde."""
-    status = response.status_code
-    url = str(response.request.url) if response.request else None
+def from_response(response: httpx.Response, *, url: str | None = None) -> DiDUPError:
+    """Dato una risposta di errore, restituisce l'eccezione che le corrisponde.
 
-    # Se il server ci ha spiegato cosa non va, usiamo il suo messaggio.
+    ``url`` sostituisce quello della richiesta, per non mettere nell'errore
+    una query string che contiene segreti (es. un URL di download firmato).
+    """
+    status = response.status_code
+    if url is None:
+        url = str(response.request.url) if response.request else None
+
     payload: Any
     try:
         payload = response.json()

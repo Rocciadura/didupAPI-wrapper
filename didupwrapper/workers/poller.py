@@ -102,7 +102,6 @@ class DashboardPoller:
         self._on_evento = on_evento
         self._emetti_al_primo_giro = emetti_al_primo_giro
 
-        # Per ogni sezione, le chiavi degli elementi che abbiamo già visto.
         self._visti: dict[str, set[Hashable]] = {
             "voti": set(),
             "assenze": set(),
