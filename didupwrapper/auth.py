@@ -89,25 +89,33 @@ def formatta_data(dt: datetime) -> str:
 
 @dataclass(frozen=True)
 class ArgoConfig:
-    """Indirizzi e parametri dell'app ufficiale che usiamo per parlare con Argo.
+    """Indirizzi e parametri che usiamo per parlare con Argo.
 
-    Di solito vanno bene i default; l'unico valore che potresti voler
-    cambiare è ``version``, che deve seguire gli aggiornamenti dell'app.
+    Di solito vanno bene i default. ``api_base_url`` punta all'API di didUP
+    Famiglia Web (host ``didattica.portaleargo.it``): dal 17 novembre 2026
+    quella dell'app (``www.portaleargo.it/appfamiglia/api/rest/``) risponde
+    503 a ``POST login``, mentre questa serve gli stessi dati, con gli stessi
+    header e le stesse risposte.
     """
 
-    api_base_url: str = "https://www.portaleargo.it/appfamiglia/api/rest/"
+    api_base_url: str = "https://didattica.portaleargo.it/famiglia/api/"
     oauth_auth_url: str = "https://auth.portaleargo.it/oauth2/auth"
     oauth_token_url: str = "https://auth.portaleargo.it/oauth2/token"
     sso_login_url: str = "https://www.portaleargo.it/auth/sso/login"
-    # Sta su un host diverso dal resto dell'API: risponde con l'URL temporaneo
-    # da cui scaricare l'allegato di una comunicazione di bacheca.
+    # Risponde con l'URL temporaneo da cui scaricare l'allegato di una
+    # comunicazione di bacheca. È sullo stesso host di ``api_base_url``,
+    # ma lo teniamo per intero: l'URL non cambia se qualcuno sposta la base.
     download_allegato_bacheca_url: str = (
         "https://didattica.portaleargo.it/famiglia/api/famiglia/downloadallegatobacheca"
     )
     client_id: str = "72fd6dea-d0ab-4bb9-8eaa-3ac24c84886c"
     redirect_uri: str = "it.argosoft.didup.famiglia.new://login-callback"
     scopes: tuple[str, ...] = ("openid", "offline", "profile", "user.roles", "argo")
-    version: str = "1.29.2"
+    # La versione del client dichiarata in ``argo-client-version``: "4.1.0"
+    # è quella di didUP Famiglia Web. Il server non la valida (l'API risponde
+    # anche con la versione dell'app), ma dichiarare il client giusto costa
+    # nulla ed è più onesto.
+    version: str = "4.1.0"
 
     def headers_base(self) -> dict[str, str]:
         """Gli header che mandiamo sempre, token esclusi."""
@@ -115,6 +123,9 @@ class ArgoConfig:
             "accept": "application/json",
             "argo-client-version": self.version,
             "content-type": "application/json; charset=utf-8",
+            # Lo manda anche didUP Famiglia Web: dice all'API che il client
+            # non è l'app mobile.
+            "os-type": "WEB",
         }
 
 
