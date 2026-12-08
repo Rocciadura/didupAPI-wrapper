@@ -40,6 +40,7 @@ from .endpoints import (
     FuoriClasseEndpoint,
     PromemoriaEndpoint,
     RegistroEndpoint,
+    RicevimentoEndpoint,
     VotiEndpoint,
 )
 from .exceptions import DiDUPError, NetworkError, from_response, from_transport_error
@@ -56,6 +57,8 @@ from .models import (
     Prenotazione,
     Promemoria,
     RegistroLezione,
+    Ricevimenti,
+    RicevimentoPrenotato,
     Voto,
 )
 
@@ -193,6 +196,7 @@ class DiDUPClient:
         self.bacheca = BachecaEndpoint(self)
         self.promemoria = PromemoriaEndpoint(self)
         self.fuori_classe = FuoriClasseEndpoint(self)
+        self.ricevimento = RicevimentoEndpoint(self)
 
     # ------------------------------------------------------------------ #
     # Ciclo di vita / context manager                                    #
@@ -605,6 +609,12 @@ class DiDUPClient:
     async def get_prenotazioni(self) -> list[Prenotazione]:
         return (await self.get_dashboard()).prenotazioni_alunni
 
+    async def get_ricevimenti(self) -> Ricevimenti:
+        return await self.ricevimento.carica()
+
+    async def get_ricevimenti_prenotati(self) -> list[RicevimentoPrenotato]:
+        return await self.ricevimento.prenotati()
+
     async def get_media_generale(self) -> float | None:
         return (await self.get_dashboard()).media_generale
 
@@ -735,6 +745,12 @@ class DiDUPClientSync:
 
     def get_prenotazioni(self) -> list[Prenotazione]:
         return self._run(self._async.get_prenotazioni())
+
+    def get_ricevimenti(self) -> Ricevimenti:
+        return self._run(self._async.get_ricevimenti())
+
+    def get_ricevimenti_prenotati(self) -> list[RicevimentoPrenotato]:
+        return self._run(self._async.get_ricevimenti_prenotati())
 
     def get_media_generale(self) -> float | None:
         return self._run(self._async.get_media_generale())

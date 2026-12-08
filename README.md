@@ -190,7 +190,9 @@ Disponibili sia su `DiDUPClient` (con `await`) sia su `DiDUPClientSync`.
 | `get_materie()` | Materie (`list[Materia]`) |
 | `get_docenti()` | Docenti della classe (`list[Docente]`) |
 | `get_periodi()` | Periodi / quadrimestri (`list[Periodo]`) |
-| `get_prenotazioni()` | Colloqui prenotati (`list[Prenotazione]`) |
+| `get_prenotazioni()` | Colloqui prenotati, versione dalla dashboard: solo pk, data e numero (`list[Prenotazione]`) |
+| `get_ricevimenti()` | Ricevimenti completi da `ricevimento/load`: slot disponibili e colloqui prenotati con docente, giorno, ora e luogo (`Ricevimenti`) |
+| `get_ricevimenti_prenotati()` | Solo i colloqui prenotati, con il dettaglio (`list[RicevimentoPrenotato]`) |
 | `get_media_generale()` | Media complessiva (`float \| None`) |
 | `invalida_cache()` | Svuota la cache della dashboard |
 | `get_profili()` | Profili dell'account, uno per figlio (`list[Profilo]`) |
@@ -210,7 +212,12 @@ await didup.assenze.da_giustificare()
 await didup.bacheca.da_leggere()
 await didup.registro.compiti()
 await didup.fuori_classe.online()
+await didup.ricevimento.disponibili()           # slot ancora prenotabili (attivi, posti liberi)
+await didup.ricevimento.prenotati()             # colloqui già prenotati, con docente/giorno/ora
 ```
+
+I ricevimenti sono **sola lettura**: la libreria non prenota, modifica o annulla
+colloqui.
 
 Le chiavi primarie restituite da Argo (`pk_materia`, `pk_periodo`, ...) sono
 **stringhe**, non numeri.
