@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 __all__ = [
@@ -37,8 +37,12 @@ __all__ = [
     "NotaDisciplinare",
     "Periodo",
     "Prenotazione",
+    "PrenotazioneEffettuata",
     "Promemoria",
     "RegistroLezione",
+    "Ricevimenti",
+    "RicevimentoPrenotato",
+    "SlotRicevimento",
     "Voto",
 ]
 
@@ -311,6 +315,88 @@ class DettaglioPrenotazione(DiDUPModel):
 class Prenotazione(DiDUPModel):
     dat_evento: str = ""
     prenotazione: DettaglioPrenotazione | None = None
+
+
+# --------------------------------------------------------------------------- #
+# Ricevimenti (colloqui): endpoint ``ricevimento/load`` (sola lettura)         #
+# --------------------------------------------------------------------------- #
+class SlotRicevimento(DiDUPModel):
+    """Una disponibilità di ricevimento di un docente (uno slot prenotabile).
+
+    L'API usa sia ``oraInizio``/``oraFine`` (nelle disponibilità) sia
+    ``ora_Inizio``/``ora_Fine`` (dentro una prenotazione): accettiamo entrambi.
+    """
+
+    pk: str = ""
+    dat_disponibilita: str = ""
+    ora_inizio: str = Field(
+        default="", validation_alias=AliasChoices("oraInizio", "ora_Inizio", "ora_inizio")
+    )
+    ora_fine: str = Field(
+        default="", validation_alias=AliasChoices("oraFine", "ora_Fine", "ora_fine")
+    )
+    ora_inizio_prenotazione: str = ""
+    dat_inizio_prenotazione: str = ""
+    dat_scadenza: str = ""
+    des_luogo_ricevimento: str = ""
+    des_url: str = ""
+    des_nota: str = ""
+    num_max: int | None = None
+    num_prenotazioni: int | None = None
+    flg_attivo: str = ""
+    docente: Docente | None = None
+
+    @property
+    def attivo(self) -> bool:
+        return self.flg_attivo.upper() == "S"
+
+    @property
+    def posti_liberi(self) -> int | None:
+        if self.num_max is None or self.num_prenotazioni is None:
+            return None
+        return max(self.num_max - self.num_prenotazioni, 0)
+
+    @property
+    def online(self) -> bool:
+        return bool(self.des_url.strip())
+
+
+class PrenotazioneEffettuata(DiDUPModel):
+    """I dati della prenotazione già fatta dalla famiglia per uno slot."""
+
+    pk: str = ""
+    dat_prenotazione: str = ""
+    orario_prenotazione: str = ""
+    num_prenotazione: int | None = None
+    num_max: int | None = None
+    genitore: str = ""
+    des_email_genitore: str = Field(
+        default="", validation_alias=AliasChoices("desEMailGenitore", "desEmailGenitore")
+    )
+    des_telefono_genitore: str = ""
+
+
+class RicevimentoPrenotato(DiDUPModel):
+    """Un colloquio prenotato: la prenotazione, il suo slot e il docente."""
+
+    operazione: str = ""
+    dat_evento: str = ""
+    prenotazione: PrenotazioneEffettuata | None = None
+    disponibilita: SlotRicevimento | None = None
+    docente: Docente | None = None
+
+
+class Ricevimenti(DiDUPModel):
+    """La risposta di ``ricevimento/load``: slot prenotabili e colloqui prenotati."""
+
+    disponibilita: dict[str, list[SlotRicevimento]] = Field(default_factory=dict)
+    prenotazioni: list[RicevimentoPrenotato] = Field(default_factory=list)
+    tipo_accesso: str = ""
+
+    @property
+    def slot(self) -> list[SlotRicevimento]:
+        """Tutti gli slot di ogni giorno, in un'unica lista."""
+        return [s for giorno in self.disponibilita.values() for s in giorno]
 
 
 # --------------------------------------------------------------------------- #

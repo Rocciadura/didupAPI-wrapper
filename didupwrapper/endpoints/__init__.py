@@ -30,6 +30,7 @@ from .bacheca import BachecaEndpoint  # noqa: E402
 from .fuori_classe import FuoriClasseEndpoint  # noqa: E402
 from .promemoria import PromemoriaEndpoint  # noqa: E402
 from .registro import RegistroEndpoint  # noqa: E402
+from .ricevimento import RicevimentoEndpoint  # noqa: E402
 from .voti import VotiEndpoint  # noqa: E402
 
 __all__ = [
@@ -39,5 +40,6 @@ __all__ = [
     "FuoriClasseEndpoint",
     "PromemoriaEndpoint",
     "RegistroEndpoint",
+    "RicevimentoEndpoint",
     "VotiEndpoint",
 ]

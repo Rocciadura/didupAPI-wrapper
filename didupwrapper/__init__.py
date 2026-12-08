@@ -54,8 +54,12 @@ from .models import (
     NotaDisciplinare,
     Periodo,
     Prenotazione,
+    PrenotazioneEffettuata,
     Promemoria,
     RegistroLezione,
+    Ricevimenti,
+    RicevimentoPrenotato,
+    SlotRicevimento,
     Voto,
 )
 from .workers import DashboardPoller, EventoPoller
@@ -99,6 +103,10 @@ __all__ = [  # noqa: RUF022 - raggruppato per argomento
     "Periodo",
     "Prenotazione",
     "DettaglioPrenotazione",
+    "Ricevimenti",
+    "SlotRicevimento",
+    "RicevimentoPrenotato",
+    "PrenotazioneEffettuata",
     # workers
     "DashboardPoller",
     "EventoPoller",
