@@ -18,6 +18,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from dataclasses import dataclass, field, replace
+from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 from urllib.parse import urljoin, urlparse
@@ -46,19 +47,24 @@ from .endpoints import (
 from .exceptions import DiDUPError, NetworkError, from_response, from_transport_error
 from .models import (
     Allegato,
+    AnnoCurriculum,
     ComunicazioneBacheca,
     DashboardResponse,
+    DettaglioProfilo,
     Docente,
     EventoAppello,
     FuoriClasse,
     Materia,
     NotaDisciplinare,
+    OraLezione,
     Periodo,
+    PeriodoScrutinio,
     Prenotazione,
     Promemoria,
     RegistroLezione,
     Ricevimenti,
     RicevimentoPrenotato,
+    StatoNovita,
     Voto,
 )
 
@@ -88,6 +94,14 @@ _MAX_REDIRECT_DOWNLOAD = 5
 _LOGIN_PATH = "login"
 _PROFILO_PATH = "profilo"
 _DASHBOARD_PATH = "dashboard/dashboard"
+_NOVITA_PATH = "dashboard/what"
+_DETTAGLIO_PROFILO_PATH = "dettaglioprofilo"
+# Questi stanno sotto "famiglia/" (come downloadallegatobacheca): alla radice
+# dell'API il server risponde 404 "No endpoint".
+_ORARIO_GIORNO_PATH = "famiglia/orario-giorno"
+_VOTI_SCRUTINIO_PATH = "famiglia/votiscrutinio"
+_STORICO_BACHECA_PATH = "famiglia/storicobacheca"
+_CURRICULUM_PATH = "famiglia/curriculum-alunno"
 # Chiedendo i dati "aggiornati dal 2000" il server ci manda tutto.
 _DATA_INIZIO_DEFAULT = "2000-01-01 00:00:00.000"
 
@@ -618,6 +632,99 @@ class DiDUPClient:
     async def get_media_generale(self) -> float | None:
         return (await self.get_dashboard()).media_generale
 
+    # ------------------------------------------------------------------ #
+    # Endpoint dedicati (non passano dalla dashboard e non usano la cache) #
+    # ------------------------------------------------------------------ #
+    async def _dati(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+        """Chiama ``path`` e restituisce il blocco ``data`` della risposta."""
+        if self._login_data is None:
+            await self.login()
+        dati = await self._request(method, path, **kwargs)
+        self._verifica_success(dati)
+        contenuto = dati.get("data") if isinstance(dati, dict) else None
+        if not isinstance(contenuto, dict):
+            raise DiDUPError(f"Risposta di {path} in un formato inatteso", payload=dati)
+        return contenuto
+
+    async def get_orario_giorno(
+        self, giorno: date | str | None = None, *, anche_ore_vuote: bool = False
+    ) -> list[OraLezione]:
+        """L'orario delle lezioni di un giorno (default: oggi), ordinato per ora.
+
+        ``giorno`` è una :class:`~datetime.date` o una stringa ``YYYY-MM-DD``.
+        Argo manda anche le ore senza lezione (``mostra=False``, tutto vuoto):
+        di default le togliamo, con ``anche_ore_vuote=True`` restano.
+        """
+        if giorno is None:
+            giorno = date.today()
+        if isinstance(giorno, date):
+            giorno = giorno.isoformat()
+        dati = await self._dati("POST", _ORARIO_GIORNO_PATH, json={"datGiorno": giorno})
+        per_ora = dati.get("dati") or {}
+        ore = [
+            OraLezione.model_validate(voce)
+            for voci in (per_ora.values() if isinstance(per_ora, dict) else [])
+            for voce in (voci or [])
+            if isinstance(voce, dict)
+        ]
+        if not anche_ore_vuote:
+            ore = [o for o in ore if o.mostra]
+        return sorted(ore, key=lambda o: o.num_ora if o.num_ora is not None else 0)
+
+    async def get_voti_scrutinio(self) -> list[PeriodoScrutinio]:
+        """La pagella: voti di scrutinio ed esito, un elemento per periodo."""
+        dati = await self._dati("POST", _VOTI_SCRUTINIO_PATH, json={})
+        return [
+            PeriodoScrutinio.model_validate(periodo)
+            for scheda in dati.get("votiScrutinio") or []
+            for periodo in (scheda or {}).get("periodi") or []
+        ]
+
+    async def get_storico_bacheca(self) -> list[ComunicazioneBacheca]:
+        """Tutte le comunicazioni di bacheca, anche quelle che la dashboard non manda più.
+
+        Nelle risposte viste finora ``lista_allegati`` qui arriva vuota: per
+        gli allegati usa le comunicazioni di :meth:`get_bacheca`.
+        """
+        dati = await self._dati("POST", _STORICO_BACHECA_PATH, json={})
+        comunicazioni = dati.get("bacheca") or []
+        return [ComunicazioneBacheca.model_validate(c) for c in comunicazioni]
+
+    async def get_curriculum(self) -> list[AnnoCurriculum]:
+        """Il curriculum dell'alunno: classe, esito e credito di ogni anno."""
+        dati = await self._dati("GET", _CURRICULUM_PATH)
+        return [AnnoCurriculum.model_validate(a) for a in dati.get("curriculum") or []]
+
+    async def get_dettaglio_profilo(self) -> DettaglioProfilo:
+        """I dati anagrafici dell'alunno del profilo attivo."""
+        return DettaglioProfilo.model_validate(
+            await self._dati("POST", _DETTAGLIO_PROFILO_PATH, json={})
+        )
+
+    async def controlla_novita(self, dal: datetime | str) -> StatoNovita:
+        """Chiede al server se ci sono dati nuovi dopo ``dal``, senza scaricare la dashboard.
+
+        È la chiamata leggera che usa l'app prima di riscaricare tutto: se
+        ``is_modificato`` è ``False`` la dashboard in cache è ancora buona.
+        ``dal`` è un :class:`~datetime.datetime` o una stringa nel formato
+        dell'API (``YYYY-MM-DD HH:MM:SS.mmm``).
+
+        Il server tiene conto anche della dashboard scaricata con il login in
+        corso: finché non la scarichi almeno una volta risponde sempre
+        ``is_modificato=True``, qualunque sia ``dal``.
+        """
+        if isinstance(dal, datetime):
+            dal = formatta_data(dal)
+        dati = await self._dati(
+            "POST",
+            _NOVITA_PATH,
+            json={"dataultimoaggiornamento": dal, "opzioni": self._opzioni_serializzate()},
+        )
+        lista = dati.get("dati") or []
+        if not lista or not isinstance(lista[0], dict):
+            raise DiDUPError("dashboard/what non ha restituito dati", payload=dati)
+        return StatoNovita.model_validate(lista[0])
+
 
 def _estrai_dashboard(dati: Any) -> Any:
     """Tira fuori la dashboard dall'involucro ``{"data": {"dati": [{...}]}}`` di Argo."""
@@ -754,3 +861,23 @@ class DiDUPClientSync:
 
     def get_media_generale(self) -> float | None:
         return self._run(self._async.get_media_generale())
+
+    def get_orario_giorno(
+        self, giorno: date | str | None = None, *, anche_ore_vuote: bool = False
+    ) -> list[OraLezione]:
+        return self._run(self._async.get_orario_giorno(giorno, anche_ore_vuote=anche_ore_vuote))
+
+    def get_voti_scrutinio(self) -> list[PeriodoScrutinio]:
+        return self._run(self._async.get_voti_scrutinio())
+
+    def get_storico_bacheca(self) -> list[ComunicazioneBacheca]:
+        return self._run(self._async.get_storico_bacheca())
+
+    def get_curriculum(self) -> list[AnnoCurriculum]:
+        return self._run(self._async.get_curriculum())
+
+    def get_dettaglio_profilo(self) -> DettaglioProfilo:
+        return self._run(self._async.get_dettaglio_profilo())
+
+    def controlla_novita(self, dal: datetime | str) -> StatoNovita:
+        return self._run(self._async.controlla_novita(dal))

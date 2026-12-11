@@ -4,28 +4,31 @@
 [![Python](https://img.shields.io/pypi/pyversions/didupwrapper.svg)](https://pypi.org/project/didupwrapper/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Libreria Python, sincrona e asincrona, per accedere ai dati del registro
+Libreria Python, sincrona e asincrona, per leggere i dati del registro
 elettronico **DiDUP / Argo Famiglia**: voti, assenze, registro di classe,
-bacheca, promemoria e altro, restituiti come modelli tipizzati Pydantic v2.
+bacheca, promemoria, orario, pagella e altro. I dati arrivano come modelli
+Pydantic v2 tipizzati.
 
 > [!IMPORTANT]
 > Progetto **non ufficiale**, sviluppato in modo indipendente e **non
-> affiliato, approvato o supportato da Argo Software S.r.l.** Le API
-> utilizzate non sono pubbliche né documentate: sono state ricostruite
-> osservando il traffico dell'app ufficiale e possono cambiare in qualsiasi
-> momento senza preavviso. Leggi la sezione [Note legali](#note-legali) prima
-> dell'uso.
+> affiliato, approvato o supportato da Argo Software S.r.l.** Le API usate non
+> sono pubbliche né documentate: sono state ricostruite dal traffico dell'app
+> e del sito ufficiali e possono cambiare in qualsiasi momento, senza
+> preavviso. Prima di usarla leggi le [Note legali](#note-legali).
 
 ## Indice
 
 - [Caratteristiche](#caratteristiche)
-- [Requisiti e installazione](#requisiti-e-installazione)
+- [Installazione](#installazione)
 - [Guida rapida](#guida-rapida)
-- [Versione del client](#versione-del-client)
+- [Cosa puoi leggere](#cosa-puoi-leggere)
+- [Filtri pronti](#filtri-pronti)
+- [Allegati della bacheca](#allegati-della-bacheca)
 - [Account con più figli](#account-con-più-figli)
-- [Riferimento API](#riferimento-api)
-- [Gestione degli errori](#gestione-degli-errori)
 - [Notifiche sulle novità](#notifiche-sulle-novità)
+- [Timeout e server lenti](#timeout-e-server-lenti)
+- [Gestione degli errori](#gestione-degli-errori)
+- [Configurazione avanzata](#configurazione-avanzata)
 - [Sviluppo](#sviluppo)
 - [Note legali](#note-legali)
 - [Contatti e richieste di rimozione](#contatti-e-richieste-di-rimozione)
@@ -33,18 +36,23 @@ bacheca, promemoria e altro, restituiti come modelli tipizzati Pydantic v2.
 
 ## Caratteristiche
 
-- Client **asincrono** (`DiDUPClient`) e **sincrono** (`DiDUPClientSync`) con la
-  stessa interfaccia.
-- Login completo OAuth2/PKCE, identico a quello dell'app ufficiale.
-- Risposte validate e tipizzate con **Pydantic v2**, tolleranti a campi
-  mancanti, `null` e campi aggiunti in futuro dal server.
-- Cache della dashboard: più chiamate consecutive generano una sola richiesta.
-- Eccezioni dedicate per autenticazione, rate limit, risorse non trovate e
-  versione del client superata.
-- `DashboardPoller` per ricevere callback solo quando compaiono nuovi dati.
-- Pacchetto completamente tipizzato (`py.typed`).
+- Un client **asincrono** (`DiDUPClient`) e uno **sincrono**
+  (`DiDUPClientSync`), con gli stessi metodi.
+- Il login OAuth2/PKCE fatto come lo fa l'app ufficiale: bastano codice scuola,
+  username e password.
+- Risposte validate con **Pydantic v2**, che non si rompono se il server
+  manda campi mancanti, `null` o campi nuovi.
+- La dashboard viene messa in cache: più chiamate di fila fanno una sola
+  richiesta.
+- Endpoint dedicati per orario del giorno, pagella, storico della bacheca,
+  curriculum, dati anagrafici e colloqui, più un controllo leggero delle novità.
+- Download degli allegati della bacheca.
+- Supporto agli account genitore con più figli.
+- `DashboardPoller`, che ti avvisa solo quando arrivano dati nuovi.
+- Nuovi tentativi automatici quando il server è lento o irraggiungibile.
+- Pacchetto interamente tipizzato (`py.typed`).
 
-## Requisiti e installazione
+## Installazione
 
 Serve Python **3.10** o successivo.
 
@@ -54,8 +62,8 @@ pip install didupwrapper
 
 ## Guida rapida
 
-Per il login servono il **codice scuola** (es. `SC12345`), lo **username** e la
-**password**, gli stessi usati nell'app DiDUP Famiglia.
+Servono il **codice scuola** (es. `SC12345`), lo **username** e la
+**password**: gli stessi che usi nell'app didUP Famiglia.
 
 ### Client asincrono
 
@@ -94,43 +102,169 @@ with DiDUPClientSync(
         print(voto.des_materia, voto.cod_codice)
 ```
 
+Il login avviene all'ingresso nel blocco `with`; all'uscita la connessione
+viene chiusa.
+
 > [!TIP]
-> Non inserire mai le credenziali nel codice sorgente: usa variabili d'ambiente
-> o un gestore di segreti, come negli esempi.
+> Non scrivere mai le credenziali nel codice: usa variabili d'ambiente o un
+> gestore di segreti, come negli esempi.
 
-## Versione del client
+## Cosa puoi leggere
 
-Per essere accettato dal server, ogni richiesta include l'header
-`argo-client-version`, che deve corrispondere a una versione recente dell'app
-pubblicata sugli store (il default attuale è **1.29.2**). Se la versione è
-troppo vecchia il server risponde `410` e la libreria solleva un `DiDUPError`
-che lo spiega.
+Tutti i metodi esistono sia su `DiDUPClient` (con `await`) sia su
+`DiDUPClientSync` (senza).
 
-Ci sono tre modi per gestirla:
+### Dalla dashboard
+
+Argo manda quasi tutto in un'unica risposta, la dashboard. La libreria la
+scarica una volta e le chiamate successive usano la copia in cache.
+
+| Metodo | Restituisce |
+|---|---|
+| `get_dashboard(forza_refresh=False)` | Tutti i dati insieme (`DashboardResponse`) |
+| `get_voti()` | Voti (`list[Voto]`) |
+| `get_media_generale()` | Media complessiva (`float \| None`) |
+| `get_assenze()` | Assenze, ritardi e uscite (`list[EventoAppello]`) |
+| `get_registro()` | Registro delle lezioni, con i compiti (`list[RegistroLezione]`) |
+| `get_note_disciplinari()` | Note disciplinari (`list[NotaDisciplinare]`, il testo è in `nota.testo`) |
+| `get_bacheca()` | Comunicazioni in bacheca (`list[ComunicazioneBacheca]`) |
+| `get_bacheca_alunno()` | File della bacheca dell'alunno (`list[FileBachecaAlunno]`) |
+| `get_promemoria()` | Promemoria dei docenti (`list[Promemoria]`) |
+| `get_fuori_classe()` | Attività fuori classe (`list[FuoriClasse]`) |
+| `get_materie()` | Materie (`list[Materia]`) |
+| `get_docenti()` | Docenti della classe (`list[Docente]`) |
+| `get_periodi()` | Periodi: quadrimestri o trimestri (`list[Periodo]`) |
+| `get_prenotazioni()` | Colloqui prenotati, versione ridotta: solo pk, data e numero (`list[Prenotazione]`) |
+| `invalida_cache()` | Svuota la cache: la prossima chiamata riscarica la dashboard |
+
+Per avere dati aggiornati usa `get_dashboard(forza_refresh=True)` oppure
+`invalida_cache()`.
+
+### Endpoint dedicati
+
+Questi dati non sono nella dashboard: ogni chiamata fa una richiesta a sé e
+non usa la cache.
+
+| Metodo | Restituisce |
+|---|---|
+| `get_orario_giorno(giorno=None, anche_ore_vuote=False)` | Orario di un giorno, oggi se non lo indichi (`list[OraLezione]`, in ordine di ora) |
+| `get_voti_scrutinio()` | Pagella: voti di scrutinio ed esito, per periodo (`list[PeriodoScrutinio]`) |
+| `get_storico_bacheca()` | Tutte le comunicazioni di bacheca, anche quelle vecchie (`list[ComunicazioneBacheca]`) |
+| `get_curriculum()` | Classe, esito e credito di ogni anno (`list[AnnoCurriculum]`) |
+| `get_dettaglio_profilo()` | Dati anagrafici dell'alunno (`DettaglioProfilo`) |
+| `get_ricevimenti()` | Colloqui: slot prenotabili e colloqui prenotati, con docente, giorno, ora e luogo (`Ricevimenti`) |
+| `get_ricevimenti_prenotati()` | Solo i colloqui prenotati, con il dettaglio (`list[RicevimentoPrenotato]`) |
+| `controlla_novita(dal)` | Se ci sono dati nuovi dopo `dal`, senza scaricare la dashboard (`StatoNovita`) |
 
 ```python
-# 1. Default della libreria
-DiDUPClient("SC12345", "user", "pwd")
+from datetime import date
 
-# 2. Versione fissata a mano
-DiDUPClient("SC12345", "user", "pwd", version="1.29.2")
+for ora in await didup.get_orario_giorno(date(2026, 12, 14)):
+    print(ora.num_ora, ora.materia, ora.docente)
 
-# 3. Versione letta dall'App Store al momento del login (consigliato)
-DiDUPClient("SC12345", "user", "pwd", auto_versione=True)
+for periodo in await didup.get_voti_scrutinio():
+    for materia in periodo.materie:
+        print(periodo.des_descrizione, materia.descrizione, [v.voto for v in materia.voti])
+
+for anno in await didup.get_curriculum():
+    print(anno.anno, anno.classe, anno.esito.descrizione if anno.esito else "in corso")
 ```
 
-Per conoscere solo l'ultima versione pubblicata:
+Alcune cose da sapere:
+
+- `get_orario_giorno()` accetta una `date` o una stringa `YYYY-MM-DD`. Se in
+  un'ora ci sono più docenti (compresenza) arriva una voce per ciascuno, con
+  lo stesso `num_ora`. Le ore senza lezione vengono tolte, a meno di passare
+  `anche_ore_vuote=True`.
+- In `get_curriculum()` l'`esito` c'è solo per gli anni già chiusi; per gli
+  altri è `None`.
+- `get_storico_bacheca()` restituisce le comunicazioni senza allegati: per
+  scaricarli usa quelle di `get_bacheca()`.
+- I colloqui sono **sola lettura**: la libreria non prenota, non modifica e non
+  annulla nulla.
+
+### Controllare se ci sono novità
+
+`controlla_novita()` è la chiamata leggera che usa l'app per sapere se vale la
+pena riscaricare tutta la dashboard:
 
 ```python
-from didupwrapper import recupera_versione_app
+from datetime import datetime
 
-print(await recupera_versione_app())  # es. "1.29.2", oppure None se non raggiungibile
+await didup.get_dashboard()
+ultimo_controllo = datetime.now()
+
+# ... più tardi ...
+if (await didup.controlla_novita(ultimo_controllo)).is_modificato:
+    await didup.get_dashboard(forza_refresh=True)
+    ultimo_controllo = datetime.now()
 ```
+
+Funziona solo dopo aver scaricato la dashboard almeno una volta con il login
+in corso: prima il server risponde sempre `is_modificato=True`.
+
+### Chiavi primarie
+
+Le chiavi restituite da Argo (`pk`, `pk_materia`, `pk_periodo`, ...) sono
+**stringhe**, non numeri.
+
+## Filtri pronti
+
+Disponibili solo sul client asincrono, come attributi del client:
+
+| Attributo | Metodi |
+|---|---|
+| `didup.voti` | `lista()`, `per_materia(pk_materia)`, `per_periodo(pk_periodo)`, `scritti()`, `orali()`, `media_per_materia(pk_materia)` |
+| `didup.assenze` | `lista()`, `assenze()`, `ritardi()`, `uscite()`, `da_giustificare()` |
+| `didup.registro` | `lista()`, `del_giorno(dat_giorno)`, `per_materia(pk_materia)`, `compiti()` |
+| `didup.bacheca` | `lista()`, `da_leggere()`, `con_allegati()`, `per_categoria(categoria)`, `file_alunno()`, `scarica_allegato(...)`, `scarica_allegati(...)` |
+| `didup.promemoria` | `lista()`, `visibili_famiglia()`, `del_giorno(dat_giorno)` |
+| `didup.fuori_classe` | `lista()`, `online()`, `del_giorno(dat_evento)` |
+| `didup.ricevimento` | `carica()`, `disponibili()` (slot attivi con posti liberi), `prenotati()` |
+
+```python
+voto = (await didup.get_voti())[0]
+print(await didup.voti.media_per_materia(voto.pk_materia))
+print(len(await didup.assenze.da_giustificare()), "assenze da giustificare")
+print(len(await didup.bacheca.da_leggere()), "comunicazioni da leggere")
+```
+
+I filtri lavorano sulla dashboard in cache, quindi non fanno richieste in più.
+Fa eccezione `didup.ricevimento`, che ogni volta chiama `ricevimento/load`.
+Le date (`del_giorno`) vanno passate nello stesso formato dei campi del
+modello, per esempio `lezione.dat_giorno`.
+
+## Allegati della bacheca
+
+```python
+for comunicazione in await didup.bacheca.con_allegati():
+    file = await didup.scarica_allegati(comunicazione, "allegati")
+    print(comunicazione.messaggio, "->", [f.name for f in file])
+```
+
+`scarica_allegati()` accetta una comunicazione oppure la sua
+`lista_allegati`, crea la cartella se manca e restituisce i percorsi dei file
+(`pathlib.Path`), nello stesso ordine degli allegati. Con `DiDUPClientSync` è
+uguale, senza `await`.
+
+`se_esiste` decide cosa fare quando il file c'è già:
+
+| Valore | Cosa succede |
+|---|---|
+| `"salta"` (default) | Il file resta com'è e non viene riscaricato |
+| `"sovrascrivi"` | Viene riscaricato e sostituito |
+| `"rinomina"` | Viene salvato accanto come `nome (2).pdf` |
+
+Il nome del file arriva dal server: la libreria toglie cartelle e caratteri
+non validi, così il file finisce sempre nella cartella che hai indicato. Se un
+allegato non si scarica, gli altri vengono scaricati lo stesso e alla fine
+arriva un `DiDUPError`. Nel suo `payload` trovi i file `"scaricati"` e gli
+`"errori"`.
 
 ## Account con più figli
 
 Con un account genitore collegato a più figli, Argo restituisce un profilo per
-ogni figlio. Di default il client usa il primo; per consultare gli altri:
+ciascuno. Il client usa il primo; per passare agli altri:
 
 ```python
 with DiDUPClientSync("SC12345", "mario.rossi", "password") as didup:
@@ -142,17 +276,44 @@ with DiDUPClientSync("SC12345", "mario.rossi", "password") as didup:
 ```
 
 `seleziona_profilo()` accetta il nome, nome e cognome in qualsiasi ordine o una
-parola del nominativo; se il nome corrisponde a nessuno o a più profili solleva
-`DiDUPError`. Cambiando profilo la cache della dashboard viene svuotata, e il
-profilo scelto resta attivo anche quando il client rifà il login per una
-sessione scaduta.
+parola del nominativo. Se il nome non corrisponde a nessun profilo, o
+corrisponde a più di uno, solleva `DiDUPError`. Cambiando profilo la cache
+della dashboard si svuota. Il profilo scelto resta attivo anche quando il
+client rifà il login perché la sessione è scaduta.
+
+## Notifiche sulle novità
+
+`DashboardPoller` riscarica la dashboard a intervalli regolari e chiama le tue
+callback (funzioni normali o coroutine) solo con gli elementi nuovi. Al primo
+giro registra lo stato iniziale senza avvisare, a meno di passare
+`emetti_al_primo_giro=True`.
+
+```python
+from didupwrapper import DashboardPoller
+
+async def on_nuovi_voti(nuovi):
+    for voto in nuovi:
+        print("Nuovo voto:", voto.des_materia, voto.cod_codice)
+
+poller = DashboardPoller(didup, intervallo=600, on_nuovi_voti=on_nuovi_voti)
+await poller.start()  # continua finché qualcuno non chiama poller.stop()
+```
+
+Le callback disponibili sono `on_nuovi_voti`, `on_nuove_assenze`,
+`on_nuove_comunicazioni`, `on_nuove_note` e `on_nuovi_promemoria`. C'è anche
+`on_evento`, che riceve un `EventoPoller` con tutte le novità del giro. Per un
+solo giro, senza ciclo, usa `await poller.tick()`.
+
+L'intervallo predefinito è di 300 secondi. Non scendere sotto qualche minuto:
+il servizio è fatto per famiglie e studenti, non per interrogazioni continue.
 
 ## Timeout e server lenti
 
-I server Argo a volte ci mettono parecchio a rispondere. Il client aspetta fino
-a **60 secondi** per richiesta (login compreso) e, se il server non risponde in
-tempo, non è raggiungibile o risponde `502`/`503`/`504`, riprova da solo fino a
-**2 volte**, aspettando 1 e poi 2 secondi. Puoi cambiare entrambi i valori:
+I server Argo a volte rispondono con molta lentezza. Il client aspetta fino a
+**60 secondi** per ogni richiesta, login compreso. Se il server non risponde
+in tempo, non è raggiungibile o risponde `502`, `503` o `504`, il client
+riprova da solo fino a **2 volte**, aspettando prima 1 e poi 2 secondi.
+Entrambi i valori si possono cambiare:
 
 ```python
 DiDUPClient("SC12345", "user", "pwd", timeout=90, tentativi=4)
@@ -165,91 +326,8 @@ DiDUPClient("SC12345", "user", "pwd", timeout=httpx.Timeout(90, connect=10))
 DiDUPClient("SC12345", "user", "pwd", tentativi=0)
 ```
 
-Se anche l'ultimo tentativo fallisce arriva un `RequestTimeoutError` (o un
-`NetworkError` per gli altri problemi di rete), che come tutte le eccezioni della
-libreria deriva da `DiDUPError`.
-
-## Riferimento API
-
-### Metodi del client
-
-Disponibili sia su `DiDUPClient` (con `await`) sia su `DiDUPClientSync`.
-
-| Metodo | Restituisce |
-|---|---|
-| `get_dashboard(forza_refresh=False)` | Tutti i dati aggregati (`DashboardResponse`) |
-| `get_voti()` | Voti (`list[Voto]`) |
-| `get_assenze()` | Assenze, ritardi e uscite (`list[EventoAppello]`) |
-| `get_registro()` | Registro delle lezioni (`list[RegistroLezione]`) |
-| `get_bacheca()` | Comunicazioni in bacheca (`list[ComunicazioneBacheca]`) |
-| `get_bacheca_alunno()` | File della bacheca alunno (`list[FileBachecaAlunno]`) |
-| `scarica_allegati(allegati, cartella=".", se_esiste="salta")` | Scarica gli allegati di bacheca e restituisce i file (`list[Path]`) |
-| `get_promemoria()` | Promemoria dei docenti (`list[Promemoria]`) |
-| `get_fuori_classe()` | Attività fuori classe (`list[FuoriClasse]`) |
-| `get_note_disciplinari()` | Note disciplinari (`list[NotaDisciplinare]`, testo in `nota.testo`) |
-| `get_materie()` | Materie (`list[Materia]`) |
-| `get_docenti()` | Docenti della classe (`list[Docente]`) |
-| `get_periodi()` | Periodi / quadrimestri (`list[Periodo]`) |
-| `get_prenotazioni()` | Colloqui prenotati, versione dalla dashboard: solo pk, data e numero (`list[Prenotazione]`) |
-| `get_ricevimenti()` | Ricevimenti completi da `ricevimento/load`: slot disponibili e colloqui prenotati con docente, giorno, ora e luogo (`Ricevimenti`) |
-| `get_ricevimenti_prenotati()` | Solo i colloqui prenotati, con il dettaglio (`list[RicevimentoPrenotato]`) |
-| `get_media_generale()` | Media complessiva (`float \| None`) |
-| `invalida_cache()` | Svuota la cache della dashboard |
-| `get_profili()` | Profili dell'account, uno per figlio (`list[Profilo]`) |
-| `seleziona_profilo(profilo)` | Rende attivo un profilo per nome, indice o `Profilo` |
-
-La dashboard viene scaricata una volta e riutilizzata dalle chiamate
-successive. Per dati aggiornati usa `get_dashboard(forza_refresh=True)` oppure
-`invalida_cache()`.
-
-### Filtri pronti (solo client asincrono)
-
-```python
-await didup.voti.per_materia(pk_materia)        # pk_materia è una stringa, es. voto.pk_materia
-await didup.voti.media_per_materia(pk_materia)
-await didup.voti.scritti()
-await didup.assenze.da_giustificare()
-await didup.bacheca.da_leggere()
-await didup.registro.compiti()
-await didup.fuori_classe.online()
-await didup.ricevimento.disponibili()           # slot ancora prenotabili (attivi, posti liberi)
-await didup.ricevimento.prenotati()             # colloqui già prenotati, con docente/giorno/ora
-```
-
-I ricevimenti sono **sola lettura**: la libreria non prenota, modifica o annulla
-colloqui.
-
-Le chiavi primarie restituite da Argo (`pk_materia`, `pk_periodo`, ...) sono
-**stringhe**, non numeri.
-
-### Scaricare gli allegati della bacheca
-
-```python
-for comunicazione in await didup.bacheca.con_allegati():
-    file = await didup.scarica_allegati(comunicazione, "allegati")
-    print(comunicazione.messaggio, "->", [f.name for f in file])
-```
-
-`scarica_allegati` accetta una comunicazione oppure la sua `lista_allegati`,
-crea la cartella se manca e restituisce i percorsi dei file (`pathlib.Path`).
-Con `DiDUPClientSync` è uguale, senza `await`.
-
-`se_esiste` decide cosa fare quando un file c'è già:
-
-| Valore | Cosa succede |
-|---|---|
-| `"salta"` (default) | Il file resta com'è e non viene riscaricato |
-| `"sovrascrivi"` | Viene riscaricato e sostituito |
-| `"rinomina"` | Viene salvato accanto come `nome (2).pdf` |
-
-Il nome del file lo decide il server: viene ripulito da cartelle e caratteri
-non validi, quindi i file finiscono sempre dentro la cartella indicata. Se un
-allegato non si riesce a scaricare gli altri vengono scaricati lo stesso e
-alla fine arriva un `DiDUPError`, con i file `"scaricati"` e gli `"errori"`
-nel `payload`.
-
-L'indirizzo usato per chiedere il download è
-`ArgoConfig.download_allegato_bacheca_url`.
+Se fallisce anche l'ultimo tentativo arriva un `RequestTimeoutError`, oppure
+un `NetworkError` per gli altri problemi di rete.
 
 ## Gestione degli errori
 
@@ -258,15 +336,15 @@ Tutte le eccezioni derivano da `DiDUPError`, che espone `status_code`,
 
 | Eccezione | Quando |
 |---|---|
-| `AuthError` | Credenziali errate, sessione scaduta (HTTP 401/403) |
-| `RateLimitError` | Troppe richieste (HTTP 429); vedi `retry_after` |
+| `AuthError` | Credenziali errate o sessione scaduta (HTTP 401/403) |
+| `RateLimitError` | Troppe richieste (HTTP 429); l'attesa consigliata è in `retry_after` |
 | `NotFoundError` | Risorsa inesistente (HTTP 404) |
 | `RequestTimeoutError` | Il server non ha risposto entro il `timeout`, anche dopo i nuovi tentativi |
-| `NetworkError` | Server irraggiungibile o connessione interrotta (include `RequestTimeoutError`) |
-| `DiDUPError` | Qualsiasi altro errore, incluso il `410` per versione superata |
+| `NetworkError` | Server irraggiungibile o connessione interrotta (comprende `RequestTimeoutError`) |
+| `DiDUPError` | Ogni altro errore, comprese le risposte con `success: false` |
 
 ```python
-from didupwrapper import AuthError, DiDUPError, NetworkError
+from didupwrapper import AuthError, DiDUPClient, DiDUPError, NetworkError
 
 try:
     async with DiDUPClient(scuola, username, password) as didup:
@@ -279,30 +357,45 @@ except DiDUPError as errore:
     print("Errore:", errore)
 ```
 
-## Notifiche sulle novità
+## Configurazione avanzata
 
-`DashboardPoller` interroga la dashboard a intervalli regolari e chiama le
-callback (normali funzioni o coroutine) solo per gli elementi nuovi. Al primo
-giro registra lo stato iniziale senza notificare nulla, a meno di passare
-`emetti_al_primo_giro=True`.
+### Server usato
+
+Dal 17 novembre 2026 l'API dell'app (`www.portaleargo.it/appfamiglia/api/rest/`)
+risponde `503`. La libreria usa quindi quella di **didUP Famiglia Web**
+(`didattica.portaleargo.it/famiglia/api/`), che restituisce gli stessi dati.
+Gli indirizzi stanno in `ArgoConfig` e si possono cambiare:
 
 ```python
-from didupwrapper import DashboardPoller
+from didupwrapper import ArgoConfig, DiDUPClient
 
-async def on_nuovi_voti(nuovi):
-    for voto in nuovi:
-        print("Nuovo voto:", voto.des_materia, voto.cod_codice)
-
-poller = DashboardPoller(didup, intervallo=600, on_nuovi_voti=on_nuovi_voti)
-await poller.start()  # blocca finché non viene chiamato poller.stop()
+config = ArgoConfig(api_base_url="https://didattica.portaleargo.it/famiglia/api/")
+DiDUPClient("SC12345", "user", "pwd", config=config)
 ```
 
-Sono disponibili anche `on_nuove_assenze`, `on_nuove_comunicazioni`,
-`on_nuove_note`, `on_nuovi_promemoria` e `on_evento` (riceve un `EventoPoller`
-con tutte le novità del giro).
+### Versione del client
 
-Usa intervalli ragionevoli (almeno qualche minuto): il servizio è pensato per
-l'uso da parte di famiglie e studenti, non per interrogazioni continue.
+Ogni richiesta dichiara la versione del client nell'header
+`argo-client-version`. Il valore predefinito è **4.1.0**, quello di didUP
+Famiglia Web. Al momento il server non controlla questo valore. Se un giorno
+dovesse rifiutare una versione vecchia (Argo risponde `410`), la libreria
+solleva un `DiDUPError` che lo spiega; in quel caso puoi:
+
+```python
+# Fissare la versione a mano
+DiDUPClient("SC12345", "user", "pwd", version="4.2.0")
+
+# Usare l'ultima versione dell'app pubblicata sull'App Store, letta al login
+DiDUPClient("SC12345", "user", "pwd", auto_versione=True)
+```
+
+Per leggere solo l'ultima versione pubblicata:
+
+```python
+from didupwrapper import recupera_versione_app
+
+print(await recupera_versione_app())  # None se l'App Store non risponde
+```
 
 ## Sviluppo
 
@@ -313,24 +406,25 @@ pip install -e ".[dev]"
 
 pytest            # test (HTTP simulato con respx, nessuna richiesta reale)
 ruff check .      # lint
-mypy didupwrapper # type checking
+mypy didupwrapper # controllo dei tipi
 ```
 
-Gli stessi controlli girano in automatico con GitHub Actions su Python
-3.10–3.13 a ogni push su `main` e a ogni pull request.
+Gli stessi controlli girano su GitHub Actions, con Python 3.10, 3.11, 3.12 e
+3.13, a ogni push su `main` e a ogni pull request.
 
 ### Pubblicare una nuova versione
 
 1. Aggiorna `version` in `pyproject.toml` e `__version__` in
-   `didupwrapper/__init__.py` (un test controlla che coincidano).
-2. Fai il commit e crea un tag con lo stesso numero, es. `git tag v0.1.3`.
+   `didupwrapper/__init__.py`. Un test controlla che siano uguali.
+2. Fai il commit e crea un tag con lo stesso numero, es. `git tag v0.4.0`.
 3. `git push --tags`: il workflow `publish.yml` fa la build e la carica su
-   PyPI con il Trusted Publishing (va configurato una volta sola su PyPI,
+   PyPI con il Trusted Publishing. Va configurato una volta sola su PyPI,
    indicando questo repository, il workflow `publish.yml` e l'environment
-   `pypi`).
+   `pypi`.
 
-Contributi e segnalazioni sono benvenuti tramite
-[issue](https://github.com/Rocciadura/didupAPI-wrapper/issues) e pull request.
+Segnalazioni e contributi sono benvenuti, con una
+[issue](https://github.com/Rocciadura/didupAPI-wrapper/issues) o una pull
+request.
 
 ## Note legali
 
@@ -338,31 +432,31 @@ Contributi e segnalazioni sono benvenuti tramite
   sostenuto da Argo Software S.r.l. "Argo", "DiDUP" e "Argo Famiglia" sono
   marchi dei rispettivi titolari e sono citati solo per indicare il servizio
   con cui la libreria è compatibile.
-- **Uso consentito.** La libreria è pensata per accedere esclusivamente ai
-  **propri** dati (o a quelli dei propri figli), con le **proprie**
-  credenziali. Non usarla per accedere ad account altrui, raccogliere dati di
-  terzi o sovraccaricare i server.
-- **Termini del servizio.** L'utente è responsabile del rispetto dei termini
+- **Uso consentito.** La libreria serve ad accedere solo ai **propri** dati (o
+  a quelli dei propri figli), con le **proprie** credenziali. Non usarla per
+  entrare in account altrui, raccogliere dati di terzi o sovraccaricare i
+  server.
+- **Termini del servizio.** Chi la usa è responsabile del rispetto dei termini
   d'uso di Argo e della normativa sulla protezione dei dati personali (GDPR).
 - **Nessuna garanzia.** Il software è fornito "così com'è", senza garanzie di
   alcun tipo, come previsto dalla [licenza MIT](LICENSE).
 
 ## Contatti e richieste di rimozione
 
-Se sei un rappresentante di **Argo Software** e ritieni che questo progetto
-non debba essere pubblico, o vuoi che venga modificato, contattami: **il
-repository e il pacchetto su PyPI verranno rimossi o modificati subito**, senza
-bisogno di ulteriori formalità.
+Se rappresenti **Argo Software** e ritieni che questo progetto non debba
+essere pubblico, o vuoi che venga modificato, contattami: **il repository e il
+pacchetto su PyPI verranno rimossi o modificati subito**, senza bisogno di
+altre formalità.
 
 Puoi scrivermi:
 
-- in privato, tramite una
+- in privato, con una
   [segnalazione riservata su GitHub](https://github.com/Rocciadura/didupAPI-wrapper/security/advisories/new);
 - in pubblico, aprendo una
   [issue](https://github.com/Rocciadura/didupAPI-wrapper/issues).
 
-Lo stesso vale per eventuali problemi di sicurezza: segnalali in privato
-tramite il primo canale, non con una issue pubblica.
+Lo stesso vale per i problemi di sicurezza: segnalali in privato con il primo
+canale, non con una issue pubblica.
 
 ## Licenza
 

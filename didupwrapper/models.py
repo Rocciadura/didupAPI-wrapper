@@ -24,18 +24,26 @@ from pydantic.alias_generators import to_camel
 
 __all__ = [
     "Allegato",
+    "AnagraficaAlunno",
+    "AnnoCurriculum",
     "Compito",
     "ComunicazioneBacheca",
     "DashboardResponse",
     "DettaglioPrenotazione",
+    "DettaglioProfilo",
     "DiDUPModel",
     "Docente",
+    "EsitoAnno",
+    "EsitoScrutinio",
     "EventoAppello",
     "FileBachecaAlunno",
     "FuoriClasse",
     "Materia",
+    "MateriaScrutinio",
     "NotaDisciplinare",
+    "OraLezione",
     "Periodo",
+    "PeriodoScrutinio",
     "Prenotazione",
     "PrenotazioneEffettuata",
     "Promemoria",
@@ -43,7 +51,9 @@ __all__ = [
     "Ricevimenti",
     "RicevimentoPrenotato",
     "SlotRicevimento",
+    "StatoNovita",
     "Voto",
+    "VotoScrutinio",
 ]
 
 
@@ -430,3 +440,132 @@ class DashboardResponse(DiDUPModel):
     lista_docenti_classe: list[Docente] = Field(default_factory=list)
     lista_periodi: list[Periodo] = Field(default_factory=list)
     prenotazioni_alunni: list[Prenotazione] = Field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- #
+# Endpoint dedicati (fuori dalla dashboard)                                    #
+# --------------------------------------------------------------------------- #
+class OraLezione(DiDUPModel):
+    """Un'ora dell'orario di un giorno (``famiglia/orario-giorno``).
+
+    Con più docenti nella stessa ora (compresenza) arriva un'``OraLezione``
+    per ciascuno, con lo stesso ``num_ora``.
+    """
+
+    num_ora: int | None = None
+    materia: str = ""
+    docente: str = ""
+    des_nome: str = ""
+    des_cognome: str = ""
+    des_email: str = ""
+    # Argo scrive "PK" maiuscolo: l'alias automatico sarebbe "scuAnagrafePk".
+    pk_docente: str = Field(default="", alias="scuAnagrafePK")
+    des_denominazione: str = ""   # classe, es. "3"
+    des_sezione: str = ""         # sezione, es. "A"
+    mostra: bool = False          # False = ora vuota (nessuna lezione)
+
+
+class VotoScrutinio(DiDUPModel):
+    descrizione: str = ""         # es. "Voto unico", "Scritto", "Orale"
+    voto: str = ""                # così come lo scrive la scuola, es. "7" o "B"
+    sufficiente: bool = False
+
+
+class MateriaScrutinio(DiDUPModel):
+    pk_materia: str = ""
+    descrizione: str = ""
+    giudizio_sintetico: str = ""
+    cod_suddivisione: str = ""
+    assenze: int | None = None
+    voti: list[VotoScrutinio] = Field(default_factory=list)
+
+
+class EsitoScrutinio(DiDUPModel):
+    esito: str = ""
+    nota_valutazione: str = ""
+    media: float | None = None
+    mostra_credito: bool = False
+    credito: int | None = None
+    ordine_scuola: str = ""
+    mostra_info: bool = False
+
+
+class PeriodoScrutinio(DiDUPModel):
+    """La pagella di un periodo (``famiglia/votiscrutinio``)."""
+
+    des_descrizione: str = ""     # es. "Primo quadrimestre"
+    scrutinio_finale: bool = False
+    giudizio_sospeso: bool = False
+    voti_giudizi: bool = False
+    esito: EsitoScrutinio | None = None
+    materie: list[MateriaScrutinio] = Field(default_factory=list)
+
+
+class EsitoAnno(DiDUPModel):
+    """L'esito di fine anno nel curriculum (es. ammesso / non ammesso)."""
+
+    cod_esito: str = ""
+    descrizione: str = ""
+    des_descrizione: str = ""
+    tipo_esito: str = ""
+    positivo: bool | None = None
+    cod_min: str = ""
+
+    _v_positivo = field_validator("positivo", mode="before")(_si_no_to_bool)
+
+
+class AnnoCurriculum(DiDUPModel):
+    """Un anno del curriculum scolastico (``famiglia/curriculum-alunno``).
+
+    ``esito`` arriva solo per gli anni già chiusi: per gli altri è ``None``.
+    """
+
+    pk_scheda: str = ""
+    classe: str = ""
+    anno: int | None = None
+    esito: EsitoAnno | None = None
+    credito: int | None = None
+    mostra_credito: bool = False
+    is_superiore: bool = False
+    # Argo scrive "FR" maiuscolo: l'alias automatico sarebbe "isInterruzioneFr".
+    is_interruzione_fr: bool = Field(default=False, alias="isInterruzioneFR")
+    ordine_scuola: str = ""
+    mostra_info: bool = False
+    cvabilitato: bool = False
+
+
+class AnagraficaAlunno(DiDUPModel):
+    pk: str = ""
+    nome: str = ""
+    cognome: str = ""
+    sesso: str = ""
+    dat_nascita: str = ""
+    des_comune_nascita: str = ""
+    cittadinanza: str = ""
+    des_cf: str = ""
+    des_email: str = ""
+    des_telefono: str = ""
+    des_cellulare: str = ""
+    des_via: str = ""
+    des_cap: str = ""
+    des_cap_residenza: str = ""
+    des_comune_residenza: str = ""
+    des_comune_recapito: str = ""
+    maggiorenne: bool = False
+    ultima_classe: bool = False
+
+
+class DettaglioProfilo(DiDUPModel):
+    """I dati anagrafici del profilo (``dettaglioprofilo``)."""
+
+    alunno: AnagraficaAlunno = Field(default_factory=AnagraficaAlunno)
+    utente: dict[str, Any] = Field(default_factory=dict)
+
+
+class StatoNovita(DiDUPModel):
+    """La risposta di ``dashboard/what``: ci sono dati nuovi da una certa data?"""
+
+    is_modificato: bool = False   # True = conviene riscaricare la dashboard
+    force_login: bool = False     # True = il server chiede di rifare il login
+    mostra_pallino: bool = False
+    pk: str = ""
