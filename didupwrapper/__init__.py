@@ -76,7 +76,7 @@ from .models import (
 )
 from .workers import DashboardPoller, EventoPoller
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 __all__ = [  # noqa: RUF022 - raggruppato per argomento
     "__version__",
