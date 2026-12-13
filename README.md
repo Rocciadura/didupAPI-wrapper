@@ -16,6 +16,11 @@ Pydantic v2 tipizzati.
 > e del sito ufficiali e possono cambiare in qualsiasi momento, senza
 > preavviso. Prima di usarla leggi le [Note legali](#note-legali).
 
+> [!TIP]
+> **Cerco tester!** Ogni scuola usa DiDUP in modo un po' diverso e io posso
+> provare la libreria su un solo account. Se la usi, il tuo aiuto conta: vedi
+> [Cerco tester](#cerco-tester).
+
 ## Indice
 
 - [Caratteristiche](#caratteristiche)
@@ -29,6 +34,7 @@ Pydantic v2 tipizzati.
 - [Timeout e server lenti](#timeout-e-server-lenti)
 - [Gestione degli errori](#gestione-degli-errori)
 - [Configurazione avanzata](#configurazione-avanzata)
+- [Cerco tester](#cerco-tester)
 - [Sviluppo](#sviluppo)
 - [Note legali](#note-legali)
 - [Contatti e richieste di rimozione](#contatti-e-richieste-di-rimozione)
@@ -152,6 +158,8 @@ non usa la cache.
 | `get_storico_bacheca()` | Tutte le comunicazioni di bacheca, anche quelle vecchie (`list[ComunicazioneBacheca]`) |
 | `get_curriculum()` | Classe, esito e credito di ogni anno (`list[AnnoCurriculum]`) |
 | `get_dettaglio_profilo()` | Dati anagrafici dell'alunno (`DettaglioProfilo`) |
+| `get_dati_scuola()` | Recapiti della scuola: nome, email, PEC, telefono, dirigente (`DatiScuola`) |
+| `get_tasse()` | Tasse e contributi dell'alunno, e se il pagamento online è attivo (`Tasse`) |
 | `get_ricevimenti()` | Colloqui: slot prenotabili e colloqui prenotati, con docente, giorno, ora e luogo (`Ricevimenti`) |
 | `get_ricevimenti_prenotati()` | Solo i colloqui prenotati, con il dettaglio (`list[RicevimentoPrenotato]`) |
 | `controlla_novita(dal)` | Se ci sono dati nuovi dopo `dal`, senza scaricare la dashboard (`StatoNovita`) |
@@ -168,6 +176,9 @@ for periodo in await didup.get_voti_scrutinio():
 
 for anno in await didup.get_curriculum():
     print(anno.anno, anno.classe, anno.esito.descrizione if anno.esito else "in corso")
+
+scuola = await didup.get_dati_scuola()
+print(scuola.descrizione, scuola.email, scuola.pec, scuola.dirigente)
 ```
 
 Alcune cose da sapere:
@@ -180,8 +191,11 @@ Alcune cose da sapere:
   altri è `None`.
 - `get_storico_bacheca()` restituisce le comunicazioni senza allegati: per
   scaricarli usa quelle di `get_bacheca()`.
-- I colloqui sono **sola lettura**: la libreria non prenota, non modifica e non
-  annulla nulla.
+- In `get_tasse()` ogni tassa di `tasse` è il dizionario mandato da Argo, senza
+  un modello: finora non abbiamo visto una risposta con tasse dentro. Se ne hai
+  una, apri una issue (togliendo i dati personali).
+- I colloqui e le tasse sono **sola lettura**: la libreria non prenota, non
+  paga, non modifica e non annulla nulla.
 
 ### Controllare se ci sono novità
 
@@ -447,6 +461,30 @@ from didupwrapper import recupera_versione_app
 
 print(await recupera_versione_app())  # None se l'App Store non risponde
 ```
+
+## Cerco tester
+
+La libreria è provata su un solo account, di una sola scuola. Molte sezioni lì
+sono vuote, quindi non so com'è fatta una risposta piena. Mi servono genitori
+o studenti di **altre scuole** disposti a provarla e a dirmi cosa succede.
+
+Mi interessano soprattutto:
+
+- **tasse e contributi** (`get_tasse()`): com'è fatta una tassa vera, per
+  poterne scrivere il modello;
+- **giudizi, corsi di recupero, PCTO e bacheca dell'alunno**: sezioni che sul
+  mio account sono vuote;
+- **account con più figli** e **account studente**;
+- scuole **primarie e medie**: io l'ho provata solo alle superiori;
+- qualsiasi metodo che dia errore o dati strani.
+
+Per partecipare apri una
+[issue](https://github.com/Rocciadura/didupAPI-wrapper/issues) e scrivi cosa
+hai provato e cosa è successo. Prima di incollare una risposta di Argo
+**togli i dati personali**: nomi, codici fiscali, email, voti e testi delle
+comunicazioni. Mi bastano la forma della risposta, cioè i nomi dei campi, e
+il tipo dei valori. **Non mandare mai le tue credenziali**, nemmeno in
+privato.
 
 ## Sviluppo
 

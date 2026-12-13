@@ -50,6 +50,7 @@ from .models import (
     AnnoCurriculum,
     ComunicazioneBacheca,
     DashboardResponse,
+    DatiScuola,
     DettaglioProfilo,
     Docente,
     EventoAppello,
@@ -65,6 +66,7 @@ from .models import (
     Ricevimenti,
     RicevimentoPrenotato,
     StatoNovita,
+    Tasse,
     Voto,
 )
 
@@ -102,6 +104,8 @@ _ORARIO_GIORNO_PATH = "famiglia/orario-giorno"
 _VOTI_SCRUTINIO_PATH = "famiglia/votiscrutinio"
 _STORICO_BACHECA_PATH = "famiglia/storicobacheca"
 _CURRICULUM_PATH = "famiglia/curriculum-alunno"
+_DATI_SCUOLA_PATH = "datiscuola"
+_TASSE_PATH = "pagamenti/listatassealunni"
 # Chiedendo i dati "aggiornati dal 2000" il server ci manda tutto.
 _DATA_INIZIO_DEFAULT = "2000-01-01 00:00:00.000"
 
@@ -701,6 +705,24 @@ class DiDUPClient:
             await self._dati("POST", _DETTAGLIO_PROFILO_PATH, json={})
         )
 
+    async def get_dati_scuola(self) -> DatiScuola:
+        """I recapiti della scuola: nome, email, PEC, telefono e dirigente."""
+        return DatiScuola.model_validate(await self._dati("GET", _DATI_SCUOLA_PATH))
+
+    async def get_tasse(self) -> Tasse:
+        """Le tasse e i contributi da pagare (o pagati) dell'alunno del profilo attivo."""
+        # Il server vuole la pk della scheda dell'alunno, che arriva da "profilo":
+        # senza risponde 500.
+        profilo = await self._dati("GET", _PROFILO_PATH)
+        pk_scheda = (profilo.get("scheda") or {}).get("pk")
+        if not pk_scheda:
+            raise DiDUPError("Il profilo non ha una scheda alunno", payload=profilo)
+        dati = await self._request("POST", _TASSE_PATH, json={"pkScheda": pk_scheda})
+        self._verifica_success(dati)
+        if not isinstance(dati, dict) or not isinstance(dati.get("data", []), list):
+            raise DiDUPError(f"Risposta di {_TASSE_PATH} in un formato inatteso", payload=dati)
+        return Tasse.model_validate(dati)
+
     async def controlla_novita(self, dal: datetime | str) -> StatoNovita:
         """Chiede al server se ci sono dati nuovi dopo ``dal``, senza scaricare la dashboard.
 
@@ -878,6 +900,12 @@ class DiDUPClientSync:
 
     def get_dettaglio_profilo(self) -> DettaglioProfilo:
         return self._run(self._async.get_dettaglio_profilo())
+
+    def get_dati_scuola(self) -> DatiScuola:
+        return self._run(self._async.get_dati_scuola())
+
+    def get_tasse(self) -> Tasse:
+        return self._run(self._async.get_tasse())
 
     def controlla_novita(self, dal: datetime | str) -> StatoNovita:
         return self._run(self._async.controlla_novita(dal))

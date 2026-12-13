@@ -582,6 +582,31 @@ class DettaglioProfilo(DiDUPModel):
     utente: dict[str, Any] = Field(default_factory=dict)
 
 
+class DatiScuola(DiDUPModel):
+    """I recapiti della scuola (``datiscuola``)."""
+
+    cod_min: str = ""                                   # codice meccanografico
+    descrizione: str = Field(                           # il nome della scuola
+        default="", validation_alias=AliasChoices("descrzione", "descrizione")
+    )
+    codice_fiscale: str = Field(default="", alias="cf")
+    email: str = Field(default="", alias="mail")
+    pec: str = ""
+    telefono: str = Field(default="", alias="phone")
+    dirigente: str = Field(default="", alias="ds")      # il dirigente scolastico
+
+
+class Tasse(DiDUPModel):
+    """Le tasse e i contributi dell'alunno (``pagamenti/listatassealunni``).
+
+    Finora le abbiamo viste solo vuote: ogni tassa resta il dizionario
+    mandato da Argo, così non perdiamo campi che non conosciamo ancora.
+    """
+
+    pagamento_online_attivo: bool = Field(default=False, alias="isPagOnlineAttivo")
+    tasse: list[dict[str, Any]] = Field(default_factory=list, alias="data")
+
+
 class StatoNovita(DiDUPModel):
     """La risposta di ``dashboard/what``: ci sono dati nuovi da una certa data?"""
 

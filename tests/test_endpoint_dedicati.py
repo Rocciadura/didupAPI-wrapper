@@ -294,12 +294,89 @@ async def test_endpoint_dedicato_success_false_solleva_errore():
             await didup.get_voti_scrutinio()
 
 
+DATI_SCUOLA_RESPONSE = {
+    "codMin": "XXIS000000",
+    "cf": "00000000000",
+    "mail": "scuola@example.it",
+    "phone": "000000000",
+    "descrzione": "ISTITUTO DI PROVA",
+    "pec": "scuola@pec.example.it",
+    "ds": "Rossi Mario",
+}
+
+PROFILO_RESPONSE = {"alunno": {"nome": "Giulia"}, "scheda": {"pk": "pk-scheda", "classe": {}}}
+
+
+@respx.mock
+async def test_dati_scuola():
+    _mock_login()
+    respx.get(f"{BASE_URL}datiscuola").mock(return_value=_ok(DATI_SCUOLA_RESPONSE))
+
+    async with _client() as didup:
+        scuola = await didup.get_dati_scuola()
+
+    # "descrzione" (sic) è il nome del campo nella risposta vera.
+    assert scuola.descrizione == "ISTITUTO DI PROVA"
+    assert scuola.cod_min == "XXIS000000"
+    assert scuola.codice_fiscale == "00000000000"
+    assert scuola.email == "scuola@example.it"
+    assert scuola.pec == "scuola@pec.example.it"
+    assert scuola.telefono == "000000000"
+    assert scuola.dirigente == "Rossi Mario"
+
+
+@respx.mock
+async def test_tasse_manda_la_pk_della_scheda():
+    _mock_login()
+    respx.get(f"{BASE_URL}profilo").mock(return_value=_ok(PROFILO_RESPONSE))
+    tassa = {"pk": "pk-tassa", "desTassa": "Contributo volontario", "importo": 50.0}
+    route = respx.post(f"{BASE_URL}pagamenti/listatassealunni").mock(
+        return_value=httpx.Response(
+            200, json={"isPagOnlineAttivo": True, "data": [tassa], "success": True}
+        )
+    )
+
+    async with _client() as didup:
+        tasse = await didup.get_tasse()
+
+    assert json.loads(route.calls.last.request.content) == {"pkScheda": "pk-scheda"}
+    assert tasse.pagamento_online_attivo
+    assert tasse.tasse == [tassa]
+
+
+@respx.mock
+async def test_tasse_vuote():
+    _mock_login()
+    respx.get(f"{BASE_URL}profilo").mock(return_value=_ok(PROFILO_RESPONSE))
+    respx.post(f"{BASE_URL}pagamenti/listatassealunni").mock(
+        return_value=httpx.Response(200, json={"isPagOnlineAttivo": False, "data": [],
+                                               "success": True})
+    )
+    async with _client() as didup:
+        tasse = await didup.get_tasse()
+    assert not tasse.pagamento_online_attivo
+    assert tasse.tasse == []
+
+
+@respx.mock
+async def test_tasse_senza_scheda_solleva_errore():
+    _mock_login()
+    respx.get(f"{BASE_URL}profilo").mock(return_value=_ok({"alunno": {}}))
+    route = respx.post(f"{BASE_URL}pagamenti/listatassealunni")
+    async with _client() as didup:
+        with pytest.raises(DiDUPError, match="scheda"):
+            await didup.get_tasse()
+    assert not route.called
+
+
 @respx.mock
 def test_client_sync_endpoint_dedicati():
     _mock_login()
     respx.get(f"{BASE_URL}famiglia/curriculum-alunno").mock(return_value=_ok(CURRICULUM_RESPONSE))
     respx.post(f"{BASE_URL}famiglia/orario-giorno").mock(return_value=_ok(ORARIO_RESPONSE))
+    respx.get(f"{BASE_URL}datiscuola").mock(return_value=_ok(DATI_SCUOLA_RESPONSE))
 
     with DiDUPClientSync(config=CONFIG, access_token="fake-oauth-token") as didup:
         assert len(didup.get_curriculum()) == 2
         assert len(didup.get_orario_giorno("2026-12-11")) == 4
+        assert didup.get_dati_scuola().dirigente == "Rossi Mario"

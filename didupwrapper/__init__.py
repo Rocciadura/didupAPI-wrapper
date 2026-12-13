@@ -47,6 +47,7 @@ from .models import (
     Compito,
     ComunicazioneBacheca,
     DashboardResponse,
+    DatiScuola,
     DettaglioPrenotazione,
     DettaglioProfilo,
     Docente,
@@ -69,6 +70,7 @@ from .models import (
     RicevimentoPrenotato,
     SlotRicevimento,
     StatoNovita,
+    Tasse,
     Voto,
     VotoScrutinio,
 )
@@ -127,6 +129,8 @@ __all__ = [  # noqa: RUF022 - raggruppato per argomento
     "DettaglioProfilo",
     "AnagraficaAlunno",
     "StatoNovita",
+    "DatiScuola",
+    "Tasse",
     # workers
     "DashboardPoller",
     "EventoPoller",
