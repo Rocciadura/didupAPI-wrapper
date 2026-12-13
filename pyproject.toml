@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "didupwrapper"
-version = "0.4.0"
+version = "0.5.0"
 description = "Wrapper Python (sync + async) per le API non documentate del registro elettronico DiDUP / Argo Famiglia"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Rocciadura" }]
-keywords = ["didup", "argo", "registro elettronico", "scuola", "api", "wrapper"]
+keywords = ["didup", "argo", "argo famiglia", "portaleargo", "registro elettronico", "scuola", "voti", "italian school register", "api", "wrapper", "async"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
