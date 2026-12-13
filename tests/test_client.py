@@ -329,6 +329,60 @@ async def test_profilo_scelto_resta_attivo_dopo_nuovo_login():
         assert didup.indice_profilo == 1
 
 
+async def _login_app_lento(request: httpx.Request) -> httpx.Response:
+    # Come una rete vera: mentre il login è in corso le altre chiamate partono.
+    await asyncio.sleep(0.01)
+    return httpx.Response(200, json=LOGIN_RESPONSE)
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_chiamate_in_parallelo_senza_login_fanno_un_solo_login():
+    login = respx.post(f"{BASE_URL}login").mock(side_effect=_login_app_lento)
+    dash = respx.post(f"{BASE_URL}dashboard/dashboard").mock(
+        return_value=httpx.Response(200, json=DASHBOARD_RESPONSE)
+    )
+    didup = _client()  # senza "async with": nessun login fatto prima
+    try:
+        await asyncio.gather(
+            didup.get_dashboard(forza_refresh=True),
+            didup.get_dashboard(forza_refresh=True),
+            didup.get_dashboard(forza_refresh=True),
+        )
+    finally:
+        await didup.aclose()
+    assert login.call_count == 1
+    assert dash.call_count == 3
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_token_scaduto_con_chiamate_in_parallelo_un_solo_nuovo_login():
+    login_app = respx.post(f"{BASE_URL}login").mock(side_effect=_login_app_lento)
+    dash = respx.post(f"{BASE_URL}dashboard/dashboard").mock(
+        return_value=httpx.Response(200, json=DASHBOARD_RESPONSE)
+    )
+    async with _client() as didup:
+        login_oauth = 0
+
+        async def nuovo_login(http):
+            nonlocal login_oauth
+            login_oauth += 1
+            await asyncio.sleep(0.01)
+            didup._auth.sessione = SessioneToken(access_token="nuovo-oauth-token")
+            return didup._auth.sessione
+
+        didup._auth.sessione = None  # sessione OAuth scaduta
+        didup._auth.login = nuovo_login
+        await asyncio.gather(*(didup.get_dashboard(forza_refresh=True) for _ in range(3)))
+
+    assert login_oauth == 1
+    assert login_app.call_count == 2  # quello iniziale + uno solo dopo la scadenza
+    assert all(
+        c.request.headers["authorization"] == "Bearer nuovo-oauth-token" for c in dash.calls
+    )
+
+
 def test_client_sync_profili():
     with respx.mock:
         _mock_profili()

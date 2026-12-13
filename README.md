@@ -92,6 +92,18 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+Puoi anche fare più richieste insieme con `asyncio.gather`: se il login non
+è ancora stato fatto, o il token è scaduto, il client lo rifà una volta sola e
+le altre chiamate aspettano quella sessione.
+
+```python
+orario, pagella, scuola = await asyncio.gather(
+    didup.get_orario_giorno(),
+    didup.get_voti_scrutinio(),
+    didup.get_dati_scuola(),
+)
+```
+
 ### Client sincrono
 
 ```python

@@ -208,6 +208,10 @@ class DiDUPClient:
         self._indice_profilo = 0
         self._token_profilo: str | None = None
         self._dashboard_cache: DashboardResponse | None = None
+        # Più chiamate in parallelo (es. asyncio.gather) senza una sessione
+        # valida farebbero ognuna il proprio login: il lock ne lascia passare
+        # uno solo, le altre aspettano e usano la stessa sessione.
+        self._lock_login = asyncio.Lock()
         self.voti = VotiEndpoint(self)
         self.assenze = AssenzeEndpoint(self)
         self.registro = RegistroEndpoint(self)
@@ -240,10 +244,11 @@ class DiDUPClient:
     # ------------------------------------------------------------------ #
     async def login(self) -> None:
         """Fa il login completo (OAuth + login dell'app). Se sei già dentro non fa nulla."""
-        await self._assicura_versione()
-        await self._con_ritentativi(lambda: self._auth.assicura_sessione(self._http))
-        if self._login_data is None:
-            await self._login_applicativo()
+        async with self._lock_login:
+            await self._assicura_versione()
+            await self._con_ritentativi(lambda: self._auth.assicura_sessione(self._http))
+            if self._login_data is None:
+                await self._login_applicativo()
 
     async def _assicura_versione(self) -> None:
         """Con ``auto_versione=True`` chiede allo store qual è l'ultima versione dell'app."""
@@ -390,13 +395,17 @@ class DiDUPClient:
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         if not self._auth.autenticato:
-            # Il token OAuth è scaduto (o non c'è ancora): ne prendiamo uno nuovo.
-            # Il vecchio x-auth-token era legato alla sessione precedente, quindi
-            # rifacciamo anche il login dell'app.
-            await self._con_ritentativi(lambda: self._auth.login(self._http))
-            if self._login_data is not None and path != _LOGIN_PATH:
-                self._login_data = None
-                await self._login_applicativo()
+            async with self._lock_login:
+                # Mentre aspettavamo il lock un'altra chiamata può aver già
+                # rifatto il login: in quel caso non serve rifarlo.
+                if not self._auth.autenticato:
+                    # Il token OAuth è scaduto (o non c'è ancora): ne prendiamo
+                    # uno nuovo. Il vecchio x-auth-token era legato alla sessione
+                    # precedente, quindi rifacciamo anche il login dell'app.
+                    await self._con_ritentativi(lambda: self._auth.login(self._http))
+                    if self._login_data is not None and path != _LOGIN_PATH:
+                        self._login_data = None
+                        await self._login_applicativo()
         extra_headers = kwargs.pop("headers", {})
         return await self._con_ritentativi(
             lambda: self._invia(method, path, extra_headers, kwargs)
