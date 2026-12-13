@@ -30,6 +30,7 @@ Pydantic v2 tipizzati.
 - [Cosa puoi leggere](#cosa-puoi-leggere)
 - [Filtri pronti](#filtri-pronti)
 - [Allegati della bacheca](#allegati-della-bacheca)
+- [Esportare in un calendario](#esportare-in-un-calendario)
 - [Account con più figli](#account-con-più-figli)
 - [Non rifare il login a ogni avvio](#non-rifare-il-login-a-ogni-avvio)
 - [Notifiche sulle novità](#notifiche-sulle-novità)
@@ -59,6 +60,8 @@ Pydantic v2 tipizzati.
   date come `datetime.date`.
 - Sessione salvabile e rinnovo automatico del token: niente login completo a
   ogni avvio.
+- Pagelle e bacheca anche degli anni passati.
+- Esportazione di compiti e promemoria in un calendario `.ics`.
 - Un comando da terminale (`didupwrapper voti`, `medie`, `compiti`...).
 - Supporto agli account genitore con più figli.
 - `DashboardPoller`, che ti avvisa solo quando arrivano dati nuovi, anche per
@@ -145,11 +148,14 @@ didupwrapper voti
 didupwrapper medie --periodo 1Q
 didupwrapper compiti
 didupwrapper orario 2026-12-14
+didupwrapper pagella --anno 2024 # la pagella del 2024/25
+didupwrapper calendario registro.ics
 didupwrapper --json assenze      # in JSON, per altri programmi
 ```
 
 I comandi sono `voti`, `medie`, `assenze`, `orario`, `compiti`, `promemoria`,
-`bacheca`, `note` e `scuola`; `didupwrapper COMANDO --help` mostra le opzioni.
+`bacheca`, `note`, `pagella`, `calendario` e `scuola`;
+`didupwrapper COMANDO --help` mostra le opzioni.
 Le credenziali si leggono da `DIDUP_SCUOLA`, `DIDUP_USERNAME` e
 `DIDUP_PASSWORD`; se mancano vengono chieste, la password senza mostrarla.
 Con `--file-sessione sessione.json` dal secondo avvio non serve più la
@@ -228,7 +234,7 @@ recenti = [v for v in await didup.get_voti() if v.giorno and v.giorno >= settima
 | `Voto`, `EventoAppello`, `RegistroLezione`, `NotaDisciplinare`, `Promemoria`, `ComunicazioneBacheca`, `FileBachecaAlunno`, `FuoriClasse`, `SlotRicevimento` | `giorno` |
 | `EventoAppello` | `giorno_giustificazione` |
 | `Compito` | `giorno_consegna` |
-| `ComunicazioneBacheca` | `scadenza` |
+| `ComunicazioneBacheca` | `scadenza` (fino a quando resta in bacheca), `scadenza_adesione` |
 | `Periodo` | `inizio`, `fine` |
 | `AnagraficaAlunno` | `data_di_nascita` |
 
@@ -242,8 +248,8 @@ non usa la cache.
 | Metodo | Restituisce |
 |---|---|
 | `get_orario_giorno(giorno=None, anche_ore_vuote=False)` | Orario di un giorno, oggi se non lo indichi (`list[OraLezione]`, in ordine di ora) |
-| `get_voti_scrutinio()` | Pagella: voti di scrutinio ed esito, per periodo (`list[PeriodoScrutinio]`) |
-| `get_storico_bacheca()` | Tutte le comunicazioni di bacheca, anche quelle vecchie (`list[ComunicazioneBacheca]`) |
+| `get_voti_scrutinio(anno=None)` | Pagella: voti di scrutinio ed esito, per periodo (`list[PeriodoScrutinio]`) |
+| `get_storico_bacheca(anno=None)` | Tutte le comunicazioni di bacheca, anche quelle vecchie (`list[ComunicazioneBacheca]`) |
 | `get_curriculum()` | Classe, esito e credito di ogni anno (`list[AnnoCurriculum]`) |
 | `get_dettaglio_profilo()` | Dati anagrafici dell'alunno (`DettaglioProfilo`) |
 | `get_dati_scuola()` | Recapiti della scuola: nome, email, PEC, telefono, dirigente (`DatiScuola`) |
@@ -265,6 +271,10 @@ for periodo in await didup.get_voti_scrutinio():
 for anno in await didup.get_curriculum():
     print(anno.anno, anno.classe, anno.esito.descrizione if anno.esito else "in corso")
 
+# Gli anni passati: l'anno di inizio, una voce del curriculum o il suo pk_scheda
+pagella_2024 = await didup.get_voti_scrutinio(2024)
+bacheca_2024 = await didup.get_storico_bacheca(2024)
+
 scuola = await didup.get_dati_scuola()
 print(scuola.descrizione, scuola.email, scuola.pec, scuola.dirigente)
 ```
@@ -277,6 +287,11 @@ Alcune cose da sapere:
   `anche_ore_vuote=True`.
 - In `get_curriculum()` l'`esito` c'è solo per gli anni già chiusi; per gli
   altri è `None`.
+- `get_voti_scrutinio()` e `get_storico_bacheca()` senza `anno` leggono
+  l'anno in corso. Con un anno (es. `2024` per il 2024/25) leggono quello
+  passato; se l'anno non è nel curriculum arriva un `DiDUPError` con gli anni
+  disponibili. Nello scrutinio finale degli anni chiusi `esito.esito` è il
+  testo dell'esito e il dettaglio completo è in `esito.esito_anno`.
 - `get_storico_bacheca()` restituisce le comunicazioni senza allegati: per
   scaricarli usa quelle di `get_bacheca()`.
 - In `get_tasse()` ogni tassa di `tasse` è il dizionario mandato da Argo, senza
@@ -366,6 +381,31 @@ non validi, così il file finisce sempre nella cartella che hai indicato. Se un
 allegato non si scarica, gli altri vengono scaricati lo stesso e alla fine
 arriva un `DiDUPError`. Nel suo `payload` trovi i file `"scaricati"` e gli
 `"errori"`.
+
+## Esportare in un calendario
+
+`esporta_calendario()` mette compiti, promemoria e adesioni da confermare in
+un file `.ics`, da importare in Google Calendar, Outlook, Calendario di Apple
+o sul telefono:
+
+```python
+from datetime import date
+
+await didup.esporta_calendario("registro.ics", dal=date.today())
+```
+
+- I **compiti** sono eventi di tutto il giorno alla data di consegna.
+- I **promemoria** hanno l'orario se il docente l'ha indicato, altrimenti
+  sono di tutto il giorno.
+- Le **adesioni** compaiono alla data entro cui confermarle, solo se non le
+  hai già confermate. La `data_scadenza` delle comunicazioni non viene usata:
+  è solo la data fino a cui restano in bacheca, di solito la fine dell'anno.
+
+Ogni evento ha un identificativo fisso: reimportando il file aggiornato gli
+eventi già presenti vengono aggiornati, non duplicati. Con `compiti=False`,
+`promemoria=False` o `adesioni=False` si escludono i tipi che non ti servono;
+`crea_calendario()` fa lo stesso partendo da liste tue. Da terminale:
+`didupwrapper calendario registro.ics --da-oggi`.
 
 ## Account con più figli
 

@@ -36,6 +36,7 @@ from .auth import (
     formatta_data,
     recupera_versione_app,
 )
+from .calendario import crea_calendario
 from .endpoints import (
     AssenzeEndpoint,
     BachecaEndpoint,
@@ -108,6 +109,10 @@ _STORICO_BACHECA_PATH = "famiglia/storicobacheca"
 _CURRICULUM_PATH = "famiglia/curriculum-alunno"
 _DATI_SCUOLA_PATH = "datiscuola"
 _TASSE_PATH = "pagamenti/listatassealunni"
+
+# Un anno scolastico: l'anno di inizio (2024 = 2024/25), una voce del
+# curriculum o il suo pk_scheda.
+Anno = int | str | AnnoCurriculum
 # Chiedendo i dati "aggiornati dal 2000" il server ci manda tutto.
 _DATA_INIZIO_DEFAULT = "2000-01-01 00:00:00.000"
 
@@ -714,6 +719,34 @@ class DiDUPClient:
         """Le medie calcolate da Argo: generale, per materia, per periodo e per mese."""
         return await self.voti.medie()
 
+    async def esporta_calendario(
+        self,
+        percorso: str | os.PathLike[str] | None = None,
+        *,
+        compiti: bool = True,
+        promemoria: bool = True,
+        adesioni: bool = True,
+        dal: date | None = None,
+    ) -> str:
+        """Compiti, promemoria e adesioni da confermare, in formato ``.ics``.
+
+        Restituisce il testo del calendario e, se passi ``percorso``, lo
+        scrive anche nel file, pronto da importare in Google Calendar,
+        Outlook o sul telefono. Con ``dal`` salta gli eventi precedenti.
+        """
+        dashboard = await self.get_dashboard()
+        testo = crea_calendario(
+            compiti=dashboard.registro if compiti else (),
+            promemoria=dashboard.promemoria if promemoria else (),
+            comunicazioni=dashboard.bacheca if adesioni else (),
+            dal=dal,
+        )
+        if percorso is not None:
+            # newline="" perché il formato vuole già le righe chiuse da \r\n.
+            with open(percorso, "w", encoding="utf-8", newline="") as f:
+                f.write(testo)
+        return testo
+
     # ------------------------------------------------------------------ #
     # Endpoint dedicati (non passano dalla dashboard e non usano la cache) #
     # ------------------------------------------------------------------ #
@@ -753,22 +786,30 @@ class DiDUPClient:
             ore = [o for o in ore if o.mostra]
         return sorted(ore, key=lambda o: o.num_ora if o.num_ora is not None else 0)
 
-    async def get_voti_scrutinio(self) -> list[PeriodoScrutinio]:
-        """La pagella: voti di scrutinio ed esito, un elemento per periodo."""
-        dati = await self._dati("POST", _VOTI_SCRUTINIO_PATH, json={})
+    async def get_voti_scrutinio(self, anno: Anno | None = None) -> list[PeriodoScrutinio]:
+        """La pagella: voti di scrutinio ed esito, un elemento per periodo.
+
+        Senza ``anno`` è quella dell'anno in corso. Per un anno passato passa
+        l'anno di inizio (es. ``2024`` per il 2024/25), una voce di
+        :meth:`get_curriculum` o il suo ``pk_scheda``.
+        """
+        dati = await self._dati("POST", _VOTI_SCRUTINIO_PATH, json=await self._corpo_scheda(anno))
         return [
             PeriodoScrutinio.model_validate(periodo)
             for scheda in dati.get("votiScrutinio") or []
             for periodo in (scheda or {}).get("periodi") or []
         ]
 
-    async def get_storico_bacheca(self) -> list[ComunicazioneBacheca]:
+    async def get_storico_bacheca(self, anno: Anno | None = None) -> list[ComunicazioneBacheca]:
         """Tutte le comunicazioni di bacheca, anche quelle che la dashboard non manda più.
+
+        Senza ``anno`` sono quelle dell'anno in corso; ``anno`` funziona come
+        in :meth:`get_voti_scrutinio`.
 
         Nelle risposte viste finora ``lista_allegati`` qui arriva vuota: per
         gli allegati usa le comunicazioni di :meth:`get_bacheca`.
         """
-        dati = await self._dati("POST", _STORICO_BACHECA_PATH, json={})
+        dati = await self._dati("POST", _STORICO_BACHECA_PATH, json=await self._corpo_scheda(anno))
         comunicazioni = dati.get("bacheca") or []
         return [ComunicazioneBacheca.model_validate(c) for c in comunicazioni]
 
@@ -776,6 +817,28 @@ class DiDUPClient:
         """Il curriculum dell'alunno: classe, esito e credito di ogni anno."""
         dati = await self._dati("GET", _CURRICULUM_PATH)
         return [AnnoCurriculum.model_validate(a) for a in dati.get("curriculum") or []]
+
+    async def _corpo_scheda(self, anno: Anno | None) -> dict[str, Any]:
+        """Il corpo della richiesta per un anno scolastico: ``{}`` è l'anno in corso."""
+        if anno is None:
+            return {}
+        if isinstance(anno, AnnoCurriculum):
+            pk = anno.pk_scheda
+        elif isinstance(anno, str):
+            pk = anno
+        else:
+            curriculum = await self.get_curriculum()
+            trovati = [a.pk_scheda for a in curriculum if a.anno == anno and a.pk_scheda]
+            if not trovati:
+                disponibili = sorted({a.anno for a in curriculum if a.anno is not None})
+                raise DiDUPError(
+                    f"Anno {anno} non trovato nel curriculum. Anni disponibili: "
+                    + (", ".join(map(str, disponibili)) or "nessuno")
+                )
+            pk = trovati[0]
+        if not pk:
+            raise DiDUPError("Questo anno del curriculum non ha un pk_scheda")
+        return {"pkScheda": pk}
 
     async def get_dettaglio_profilo(self) -> DettaglioProfilo:
         """I dati anagrafici dell'alunno del profilo attivo."""
@@ -968,16 +1031,31 @@ class DiDUPClientSync:
     def get_medie(self) -> Medie:
         return self._run(self._async.get_medie())
 
+    def esporta_calendario(
+        self,
+        percorso: str | os.PathLike[str] | None = None,
+        *,
+        compiti: bool = True,
+        promemoria: bool = True,
+        adesioni: bool = True,
+        dal: date | None = None,
+    ) -> str:
+        return self._run(
+            self._async.esporta_calendario(
+                percorso, compiti=compiti, promemoria=promemoria, adesioni=adesioni, dal=dal
+            )
+        )
+
     def get_orario_giorno(
         self, giorno: date | str | None = None, *, anche_ore_vuote: bool = False
     ) -> list[OraLezione]:
         return self._run(self._async.get_orario_giorno(giorno, anche_ore_vuote=anche_ore_vuote))
 
-    def get_voti_scrutinio(self) -> list[PeriodoScrutinio]:
-        return self._run(self._async.get_voti_scrutinio())
+    def get_voti_scrutinio(self, anno: Anno | None = None) -> list[PeriodoScrutinio]:
+        return self._run(self._async.get_voti_scrutinio(anno))
 
-    def get_storico_bacheca(self) -> list[ComunicazioneBacheca]:
-        return self._run(self._async.get_storico_bacheca())
+    def get_storico_bacheca(self, anno: Anno | None = None) -> list[ComunicazioneBacheca]:
+        return self._run(self._async.get_storico_bacheca(anno))
 
     def get_curriculum(self) -> list[AnnoCurriculum]:
         return self._run(self._async.get_curriculum())

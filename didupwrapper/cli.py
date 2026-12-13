@@ -234,6 +234,45 @@ async def _scuola(didup: DiDUPClient, args: argparse.Namespace) -> None:
         print(f"{etichetta + ':':11} {valore}")
 
 
+async def _pagella(didup: DiDUPClient, args: argparse.Namespace) -> None:
+    periodi = await didup.get_voti_scrutinio(args.anno)
+    if args.json:
+        return _json(periodi)
+    stampati = 0
+    for periodo in periodi:
+        esito = periodo.esito.esito if periodo.esito else ""
+        if not periodo.materie and not esito:
+            continue
+        if stampati:
+            print()
+        print(periodo.des_descrizione + (f" - {esito}" if esito else ""))
+        if periodo.materie:
+            _tabella(
+                ["Materia", "Voto", "Giudizio", "Assenze"],
+                [
+                    [
+                        m.descrizione,
+                        ", ".join(
+                            f"{v.descrizione}: {v.voto}" if len(m.voti) > 1 else v.voto
+                            for v in m.voti
+                        ),
+                        m.giudizio_sintetico,
+                        "" if m.assenze is None else m.assenze,
+                    ]
+                    for m in periodo.materie
+                ],
+            )
+        stampati += 1
+    if not stampati:
+        print("Nessuna pagella pubblicata per questo anno.")
+
+
+async def _calendario(didup: DiDUPClient, args: argparse.Namespace) -> None:
+    dal = date.today() if args.da_oggi else None
+    testo = await didup.esporta_calendario(args.file, dal=dal)
+    print(f"Salvati {testo.count('BEGIN:VEVENT')} eventi in {args.file}")
+
+
 Comando = Callable[[DiDUPClient, argparse.Namespace], Awaitable[None]]
 
 
@@ -290,6 +329,16 @@ def _parser() -> argparse.ArgumentParser:
     bacheca.add_argument("--da-leggere", action="store_true", help="solo quelle da leggere")
     bacheca.add_argument("--ultime", type=int, default=20, metavar="N", help="quante (default 20)")
     comando("note", _note, "le note disciplinari")
+    comando("pagella", _pagella, "la pagella (voti di scrutinio)").add_argument(
+        "--anno", type=int, help="anno di inizio di un anno passato, es. 2024 per il 2024/25"
+    )
+    calendario = comando(
+        "calendario", _calendario, "salva compiti, promemoria e adesioni in un file .ics"
+    )
+    calendario.add_argument("file", help="il file da creare, es. registro.ics")
+    calendario.add_argument(
+        "--da-oggi", action="store_true", help="solo gli eventi da oggi in poi"
+    )
     comando("scuola", _scuola, "i recapiti della scuola")
     return parser
 

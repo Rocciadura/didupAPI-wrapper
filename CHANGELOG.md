@@ -11,15 +11,23 @@ versione seguono il [Semantic Versioning](https://semver.org/lang/it/).
   scritto e orale separati), per periodo e per mese. Sono le stesse del
   registro e arrivano con la dashboard, senza richieste in più.
 - Date vere sui modelli: `voto.giorno`, `assenza.giorno`, `promemoria.giorno`,
-  `compito.giorno_consegna`, `comunicazione.scadenza`, `periodo.inizio` e
-  altre restituiscono un `datetime.date`. I campi stringa restano.
+  `compito.giorno_consegna`, `comunicazione.scadenza_adesione`,
+  `periodo.inizio` e altre restituiscono un `datetime.date`. I campi stringa
+  restano.
+- Pagelle e bacheca degli anni passati: `get_voti_scrutinio(2024)` e
+  `get_storico_bacheca(2024)` (anche con una voce di `get_curriculum()`).
+- `esporta_calendario()`: compiti, promemoria e adesioni da confermare in un
+  file `.ics` per Google Calendar, Outlook o il telefono.
+- Note disciplinari: `is_visualizzata`, `is_annullata`, `is_visibile` e
+  `pk_docente`.
 - Sessione salvabile: con `file_sessione="sessione.json"` il token viene
   salvato e riusato agli avvii successivi, senza password. In alternativa
   `esporta_sessione()` e il parametro `sessione=`.
 - Rinnovo del token con il refresh token: quando scade non serve più il
   login completo con la password.
 - Comando da terminale: `didupwrapper voti`, `medie`, `assenze`, `orario`,
-  `compiti`, `promemoria`, `bacheca`, `note`, `scuola`, anche con `--json`.
+  `compiti`, `promemoria`, `bacheca`, `note`, `pagella`, `calendario`,
+  `scuola`, anche con `--json`.
 - Poller per tutti i figli (`tutti_i_profili=True`, con
   `EventoPoller.profilo`) e per il client sincrono (`DashboardPollerSync`).
 
@@ -27,6 +35,9 @@ versione seguono il [Semantic Versioning](https://semver.org/lang/it/).
 - Più chiamate in parallelo (es. `asyncio.gather`) fatte prima del login o
   con il token scaduto rifacevano il login ognuna per conto suo. Ora ne
   parte uno solo.
+- Pagella degli anni chiusi: lo scrutinio finale manda l'esito come oggetto
+  e non come testo, e la lettura falliva. Ora `esito` è il testo e il
+  dettaglio è in `esito_anno`.
 
 ### Manutenzione
 - Test anche su Python 3.14, Dependabot per le dipendenze, `.gitattributes`

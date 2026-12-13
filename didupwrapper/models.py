@@ -275,6 +275,11 @@ class NotaDisciplinare(DiDUPModel):
     des_descrizione: str = ""
     des_nota: str = ""
     flg_tipo: str = ""
+    pk_docente: str = ""
+    # Se la famiglia ha già preso visione della nota (dal sito o dall'app).
+    is_visualizzata: bool = False
+    is_visibile: bool = True
+    is_annullata: bool = False
 
     _v_str = field_validator("ora_nota", "flg_tipo", mode="before")(_a_stringa)
 
@@ -345,8 +350,18 @@ class ComunicazioneBacheca(DiDUPModel):
 
     @property
     def scadenza(self) -> date | None:
-        """La scadenza della comunicazione, se c'è."""
+        """Fino a quando la comunicazione resta in bacheca (``data_scadenza``).
+
+        Non è una scadenza da rispettare: di solito è la fine dell'anno
+        scolastico. Per la data entro cui confermare un'adesione usa
+        :attr:`scadenza_adesione`.
+        """
         return _a_data(self.data_scadenza)
+
+    @property
+    def scadenza_adesione(self) -> date | None:
+        """Entro quando confermare l'adesione, se la comunicazione la richiede."""
+        return _a_data(self.data_scad_adesione) if self.ad_richiesta else None
 
 
 
@@ -707,27 +722,6 @@ class MateriaScrutinio(DiDUPModel):
     voti: list[VotoScrutinio] = Field(default_factory=list)
 
 
-class EsitoScrutinio(DiDUPModel):
-    esito: str = ""
-    nota_valutazione: str = ""
-    media: float | None = None
-    mostra_credito: bool = False
-    credito: int | None = None
-    ordine_scuola: str = ""
-    mostra_info: bool = False
-
-
-class PeriodoScrutinio(DiDUPModel):
-    """La pagella di un periodo (``famiglia/votiscrutinio``)."""
-
-    des_descrizione: str = ""     # es. "Primo quadrimestre"
-    scrutinio_finale: bool = False
-    giudizio_sospeso: bool = False
-    voti_giudizi: bool = False
-    esito: EsitoScrutinio | None = None
-    materie: list[MateriaScrutinio] = Field(default_factory=list)
-
-
 class EsitoAnno(DiDUPModel):
     """L'esito di fine anno nel curriculum (es. ammesso / non ammesso)."""
 
@@ -739,6 +733,49 @@ class EsitoAnno(DiDUPModel):
     cod_min: str = ""
 
     _v_positivo = field_validator("positivo", mode="before")(_si_no_to_bool)
+
+
+class EsitoScrutinio(DiDUPModel):
+    """L'esito di un periodo della pagella.
+
+    Di solito Argo manda ``esito`` come testo. Nello scrutinio finale degli
+    anni chiusi manda invece un oggetto: in quel caso ``esito`` contiene la
+    sua descrizione e l'oggetto completo è in ``esito_anno``.
+    """
+
+    esito: str = ""
+    esito_anno: EsitoAnno | None = None
+    nota_valutazione: str = ""
+    media: float | None = None
+    mostra_credito: bool = False
+    credito: int | None = None
+    ordine_scuola: str = ""
+    mostra_info: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _esito_oggetto(cls, dati: Any) -> Any:
+        if isinstance(dati, dict) and isinstance(dati.get("esito"), dict):
+            oggetto = dati["esito"]
+            testo = (
+                oggetto.get("descrizione")
+                or oggetto.get("desDescrizione")
+                or oggetto.get("codEsito")
+                or ""
+            )
+            dati = {**dati, "esito": str(testo), "esitoAnno": oggetto}
+        return dati
+
+
+class PeriodoScrutinio(DiDUPModel):
+    """La pagella di un periodo (``famiglia/votiscrutinio``)."""
+
+    des_descrizione: str = ""     # es. "Primo quadrimestre"
+    scrutinio_finale: bool = False
+    giudizio_sospeso: bool = False
+    voti_giudizi: bool = False
+    esito: EsitoScrutinio | None = None
+    materie: list[MateriaScrutinio] = Field(default_factory=list)
 
 
 class AnnoCurriculum(DiDUPModel):

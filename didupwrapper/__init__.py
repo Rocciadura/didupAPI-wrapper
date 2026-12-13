@@ -31,6 +31,7 @@ from .auth import (
     SessioneToken,
     recupera_versione_app,
 )
+from .calendario import crea_calendario
 from .client import DiDUPClient, DiDUPClientSync, Profilo
 from .exceptions import (
     AuthError,
@@ -135,6 +136,7 @@ __all__ = [  # noqa: RUF022 - raggruppato per argomento
     "DatiScuola",
     "Tasse",
     "Medie",
+    "crea_calendario",
     "MediaMateria",
     "MediePeriodo",
     # workers
