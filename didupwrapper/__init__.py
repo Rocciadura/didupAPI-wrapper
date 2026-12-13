@@ -58,6 +58,9 @@ from .models import (
     FuoriClasse,
     Materia,
     MateriaScrutinio,
+    MediaMateria,
+    Medie,
+    MediePeriodo,
     NotaDisciplinare,
     OraLezione,
     Periodo,
@@ -74,7 +77,7 @@ from .models import (
     Voto,
     VotoScrutinio,
 )
-from .workers import DashboardPoller, EventoPoller
+from .workers import DashboardPoller, DashboardPollerSync, EventoPoller
 
 __version__ = "0.5.1"
 
@@ -131,7 +134,11 @@ __all__ = [  # noqa: RUF022 - raggruppato per argomento
     "StatoNovita",
     "DatiScuola",
     "Tasse",
+    "Medie",
+    "MediaMateria",
+    "MediePeriodo",
     # workers
     "DashboardPoller",
+    "DashboardPollerSync",
     "EventoPoller",
 ]

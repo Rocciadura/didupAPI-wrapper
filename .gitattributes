@@ -1,0 +1,7 @@
+# Nel repository tutti i file di testo hanno fine riga LF, anche su Windows:
+# niente avvisi "LF will be replaced by CRLF" e niente diff fatti solo di a capo.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary

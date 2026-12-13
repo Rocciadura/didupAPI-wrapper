@@ -14,6 +14,7 @@ import logging
 import re
 import secrets
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from html.parser import HTMLParser
@@ -22,7 +23,7 @@ from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse
 
 import httpx
 
-from .exceptions import AuthError, from_response, from_transport_error
+from .exceptions import AuthError, DiDUPError, NetworkError, from_response, from_transport_error
 
 __all__ = [
     "APP_BUNDLE_ID",
@@ -171,6 +172,30 @@ class SessioneToken:
     def expire_datetime(self) -> datetime:
         return datetime.fromtimestamp(self.expires_at or time.time())
 
+    def esporta(self) -> dict[str, Any]:
+        """La sessione come dizionario salvabile in JSON (vedi :meth:`importa`)."""
+        return {
+            "access_token": self.access_token,
+            "refresh_token": self.refresh_token,
+            "expires_at": self.expires_at,
+            "scope": self.scope,
+            "token_type": self.token_type,
+        }
+
+    @classmethod
+    def importa(cls, dati: dict[str, Any]) -> SessioneToken:
+        """Ricrea una sessione da :meth:`esporta`."""
+        if not isinstance(dati, dict) or not dati.get("access_token"):
+            raise ValueError("Sessione non valida: manca access_token")
+        expires_at = dati.get("expires_at")
+        return cls(
+            access_token=str(dati["access_token"]),
+            refresh_token=dati.get("refresh_token") or None,
+            scope=str(dati.get("scope") or ""),
+            token_type=str(dati.get("token_type") or "bearer"),
+            expires_at=float(expires_at) if expires_at is not None else None,
+        )
+
 
 class Autenticatore:
     """Fa il login OAuth2/PKCE e si ricorda la sessione ottenuta.
@@ -186,11 +211,27 @@ class Autenticatore:
         *,
         sessione: SessioneToken | None = None,
         timeout: float | httpx.Timeout = 60.0,
+        on_sessione: Callable[[SessioneToken], None] | None = None,
     ) -> None:
         self.credenziali = credenziali
         self.config = config or ArgoConfig()
-        self.sessione = sessione
         self.timeout = timeout
+        # Chiamata ogni volta che arriva un token nuovo (login o rinnovo).
+        self.on_sessione = on_sessione
+        self._sessione = sessione
+
+    @property
+    def sessione(self) -> SessioneToken | None:
+        return self._sessione
+
+    @sessione.setter
+    def sessione(self, valore: SessioneToken | None) -> None:
+        self._sessione = valore
+        if valore is not None and self.on_sessione is not None:
+            try:
+                self.on_sessione(valore)
+            except Exception:  # un errore nel salvataggio non deve bloccare il login
+                logger.exception("Errore nella callback on_sessione")
 
     @property
     def autenticato(self) -> bool:
@@ -200,11 +241,55 @@ class Autenticatore:
     # Orchestrazione                                                     #
     # ------------------------------------------------------------------ #
     async def assicura_sessione(self, http: httpx.AsyncClient) -> SessioneToken:
-        """Restituisce la sessione attuale, rifacendo il login se manca o è scaduta."""
+        """Restituisce una sessione valida.
+
+        Se quella attuale è scaduta prova prima a rinnovarla con il refresh
+        token, che non richiede la password; se non si può, rifà il login.
+        """
         if self.autenticato:
             assert self.sessione is not None
             return self.sessione
+        if self.sessione is not None and self.sessione.refresh_token:
+            try:
+                return await self.rinnova(http)
+            except NetworkError:
+                raise  # senza rete fallirebbe anche il login completo
+            except DiDUPError as exc:
+                if exc.status_code is not None and exc.status_code >= 500:
+                    raise
+                if self.credenziali is None:
+                    raise AuthError(
+                        "Sessione scaduta e refresh token non più valido: servono "
+                        "codice scuola, username e password per un nuovo login",
+                        status_code=exc.status_code,
+                    ) from exc
+                logger.info("Rinnovo del token non riuscito (%s): rifaccio il login", exc)
         return await self.login(http)
+
+    async def rinnova(self, http: httpx.AsyncClient) -> SessioneToken:
+        """Rinnova il token con il refresh token, senza password.
+
+        Argo dà un refresh token nuovo a ogni rinnovo e invalida quello
+        vecchio: riusarne uno già usato chiude la sessione.
+        """
+        if self.sessione is None or not self.sessione.refresh_token:
+            raise AuthError("Nessun refresh token da usare")
+        refresh_token = self.sessione.refresh_token
+        try:
+            risposta = await http.post(
+                self.config.oauth_token_url,
+                data={
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh_token,
+                    "client_id": self.config.client_id,
+                },
+                headers={"content-type": "application/x-www-form-urlencoded"},
+            )
+        except httpx.TransportError as exc:
+            raise from_transport_error(exc) from exc
+        self.sessione = _sessione_da_risposta(risposta, refresh_precedente=refresh_token)
+        logger.debug("Token OAuth rinnovato con il refresh token")
+        return self.sessione
 
     async def login(self, http: httpx.AsyncClient) -> SessioneToken:
         """Fa tutto il giro OAuth2/PKCE da capo e salva il token ottenuto."""
@@ -385,33 +470,40 @@ class Autenticatore:
             )
         except httpx.TransportError as exc:
             raise from_transport_error(exc) from exc
-        if risposta.is_error:
-            raise from_response(risposta)
-        try:
-            dati = risposta.json()
-        except ValueError as exc:
-            raise AuthError(
-                "Risposta OAuth non leggibile (non è JSON)",
-                status_code=risposta.status_code,
-            ) from exc
-        if "error" in dati:
-            raise AuthError(
-                f"{dati.get('error')}: {dati.get('error_description', '')}".strip(": "),
-                payload=dati,
-            )
-        access_token = dati.get("access_token")
-        if not access_token:
-            raise AuthError("Token non presente nella risposta OAuth", payload=dati)
+        return _sessione_da_risposta(risposta)
 
-        expires_in = dati.get("expires_in")
-        return SessioneToken(
-            access_token=access_token,
-            refresh_token=dati.get("refresh_token"),
-            scope=dati.get("scope", ""),
-            token_type=dati.get("token_type", "bearer"),
-            expires_at=(time.time() + float(expires_in)) if expires_in else None,
-            extra=dati,
+
+def _sessione_da_risposta(
+    risposta: httpx.Response, *, refresh_precedente: str | None = None
+) -> SessioneToken:
+    """Legge la risposta dell'endpoint token OAuth (login o rinnovo)."""
+    if risposta.is_error:
+        raise from_response(risposta)
+    try:
+        dati = risposta.json()
+    except ValueError as exc:
+        raise AuthError(
+            "Risposta OAuth non leggibile (non è JSON)",
+            status_code=risposta.status_code,
+        ) from exc
+    if "error" in dati:
+        raise AuthError(
+            f"{dati.get('error')}: {dati.get('error_description', '')}".strip(": "),
+            payload=dati,
         )
+    access_token = dati.get("access_token")
+    if not access_token:
+        raise AuthError("Token non presente nella risposta OAuth", payload=dati)
+
+    expires_in = dati.get("expires_in")
+    return SessioneToken(
+        access_token=access_token,
+        refresh_token=dati.get("refresh_token") or refresh_precedente,
+        scope=dati.get("scope", ""),
+        token_type=dati.get("token_type", "bearer"),
+        expires_at=(time.time() + float(expires_in)) if expires_in else None,
+        extra=dati,
+    )
 
 
 _MAX_REDIRECT = 15

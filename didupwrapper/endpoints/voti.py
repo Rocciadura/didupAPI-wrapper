@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..models import Voto
+from ..models import Medie, Voto
 from . import BaseEndpoint
 
 __all__ = ["VotiEndpoint"]
@@ -31,6 +31,14 @@ class VotiEndpoint(BaseEndpoint):
     async def orali(self) -> list[Voto]:
         """Solo i voti orali (``codVotoPratico == "N"``)."""
         return [v for v in await self.lista() if v.is_orale]
+
+    async def medie(self, *, forza_refresh: bool = False) -> Medie:
+        """Le medie calcolate da Argo: generale, per materia, per periodo e per mese.
+
+        Sono le stesse del registro, con scritto e orale separati. Non serve
+        nessuna richiesta in più: arrivano già con la dashboard.
+        """
+        return (await self._dashboard(forza_refresh=forza_refresh)).medie()
 
     async def media_per_materia(self, pk_materia: str) -> float | None:
         """La media semplice dei voti di una materia.

@@ -15,10 +15,12 @@ keywords = ["didup", "argo", "argo famiglia", "portaleargo", "registro elettroni
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
+    "Environment :: Console",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Typing :: Typed",
 ]
 dependencies = [
@@ -36,6 +38,9 @@ dev = [
     "build>=1.0",
     "twine>=5.0",
 ]
+
+[project.scripts]
+didupwrapper = "didupwrapper.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/Rocciadura/didupAPI-wrapper"

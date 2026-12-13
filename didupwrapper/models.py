@@ -17,6 +17,7 @@ non ci fa saltare il parsing.
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -96,12 +97,37 @@ class DiDUPModel(BaseModel):
         return dati
 
 
+def _a_data(*valori: str | None) -> date | None:
+    """La prima data leggibile tra ``valori``.
+
+    Argo manda quasi sempre ``YYYY-MM-DD`` (a volte con l'ora dopo), ma in
+    qualche campo ``GG/MM/AAAA``: accettiamo entrambi. Se nessun valore è una
+    data valida restituisce ``None``.
+    """
+    for valore in valori:
+        if not valore:
+            continue
+        valore = valore.strip()
+        for formato, lunghezza in (("%Y-%m-%d", 10), ("%d/%m/%Y", 10)):
+            try:
+                return datetime.strptime(valore[:lunghezza], formato).date()
+            except ValueError:
+                continue
+    return None
+
+
 # --------------------------------------------------------------------------- #
 # Sotto-modelli                                                                #
 # --------------------------------------------------------------------------- #
 class Compito(DiDUPModel):
     compito: str = ""
     data_consegna: str = ""
+
+    @property
+    def giorno_consegna(self) -> date | None:
+        """La data di consegna come :class:`~datetime.date`."""
+        return _a_data(self.data_consegna)
+
 
 
 class Allegato(DiDUPModel):
@@ -162,6 +188,12 @@ class Voto(DiDUPModel):
     def is_orale(self) -> bool:
         return self.cod_voto_pratico.upper() == "N"
 
+    @property
+    def giorno(self) -> date | None:
+        """Il giorno del voto come :class:`~datetime.date`."""
+        return _a_data(self.dat_giorno, self.dat_evento)
+
+
 
 class EventoAppello(DiDUPModel):
     pk: str = ""
@@ -192,6 +224,17 @@ class EventoAppello(DiDUPModel):
     def is_giustificata(self) -> bool:
         return self.giustificata.upper() == "S"
 
+    @property
+    def giorno(self) -> date | None:
+        """Il giorno dell'evento come :class:`~datetime.date`."""
+        return _a_data(self.data, self.dat_evento)
+
+    @property
+    def giorno_giustificazione(self) -> date | None:
+        """Il giorno della giustificazione, se c'è."""
+        return _a_data(self.data_giustificazione)
+
+
 
 class RegistroLezione(DiDUPModel):
     pk: str = ""
@@ -206,6 +249,12 @@ class RegistroLezione(DiDUPModel):
     attivita: str | None = None
     des_url: str | None = None
     compiti: list[Compito] = Field(default_factory=list)
+
+    @property
+    def giorno(self) -> date | None:
+        """Il giorno della lezione come :class:`~datetime.date`."""
+        return _a_data(self.dat_giorno, self.dat_evento)
+
 
 
 class NotaDisciplinare(DiDUPModel):
@@ -239,6 +288,12 @@ class NotaDisciplinare(DiDUPModel):
         """La data della nota, dal campo più specifico disponibile."""
         return self.dat_nota or self.dat_giorno or self.data or self.dat_evento
 
+    @property
+    def giorno(self) -> date | None:
+        """Il giorno della nota come :class:`~datetime.date`."""
+        return _a_data(self.dat_nota, self.dat_giorno, self.data, self.dat_evento)
+
+
 
 class Promemoria(DiDUPModel):
     pk: str = ""
@@ -252,6 +307,12 @@ class Promemoria(DiDUPModel):
     flg_visibile_famiglia: bool = True
 
     _v_flg = field_validator("flg_visibile_famiglia", mode="before")(_si_no_to_bool)
+
+    @property
+    def giorno(self) -> date | None:
+        """Il giorno del promemoria come :class:`~datetime.date`."""
+        return _a_data(self.dat_giorno, self.dat_evento)
+
 
 
 class ComunicazioneBacheca(DiDUPModel):
@@ -277,6 +338,17 @@ class ComunicazioneBacheca(DiDUPModel):
         """True se è richiesta la presa visione e non è ancora stata data."""
         return self.pv_richiesta and not self.is_presa_visione
 
+    @property
+    def giorno(self) -> date | None:
+        """Il giorno della comunicazione come :class:`~datetime.date`."""
+        return _a_data(self.data, self.dat_evento)
+
+    @property
+    def scadenza(self) -> date | None:
+        """La scadenza della comunicazione, se c'è."""
+        return _a_data(self.data_scadenza)
+
+
 
 class FileBachecaAlunno(DiDUPModel):
     dat_evento: str = ""
@@ -288,6 +360,12 @@ class FileBachecaAlunno(DiDUPModel):
 
     _v_flg = field_validator("flg_download_genitore", mode="before")(_si_no_to_bool)
 
+    @property
+    def giorno(self) -> date | None:
+        """Il giorno del file come :class:`~datetime.date`."""
+        return _a_data(self.data, self.dat_evento)
+
+
 
 class FuoriClasse(DiDUPModel):
     pk: str = ""
@@ -297,6 +375,12 @@ class FuoriClasse(DiDUPModel):
     docente: str = ""
     nota: str | None = None
     frequenza_on_line: bool = False
+
+    @property
+    def giorno(self) -> date | None:
+        """Il giorno dell'attività come :class:`~datetime.date`."""
+        return _a_data(self.data, self.dat_evento)
+
 
 
 class Materia(DiDUPModel):
@@ -332,6 +416,17 @@ class Periodo(DiDUPModel):
     media_scrutinio: float | None = None
     is_media_scrutinio: bool = False
     is_scrutinio_finale: bool = False
+
+    @property
+    def inizio(self) -> date | None:
+        """Il primo giorno del periodo."""
+        return _a_data(self.dat_inizio, self.data_inizio)
+
+    @property
+    def fine(self) -> date | None:
+        """L'ultimo giorno del periodo."""
+        return _a_data(self.dat_fine, self.data_fine)
+
 
 
 class DettaglioPrenotazione(DiDUPModel):
@@ -390,6 +485,12 @@ class SlotRicevimento(DiDUPModel):
     def online(self) -> bool:
         return bool(self.des_url.strip())
 
+    @property
+    def giorno(self) -> date | None:
+        """Il giorno del ricevimento come :class:`~datetime.date`."""
+        return _a_data(self.dat_disponibilita)
+
+
 
 class PrenotazioneEffettuata(DiDUPModel):
     """I dati della prenotazione già fatta dalla famiglia per uno slot."""
@@ -432,6 +533,73 @@ class Ricevimenti(DiDUPModel):
 # --------------------------------------------------------------------------- #
 # Risposta principale della dashboard                                          #
 # --------------------------------------------------------------------------- #
+class MediaMateria(DiDUPModel):
+    """La media di una materia calcolata da Argo (``mediaMaterie`` della dashboard).
+
+    Le medie scritta e orale sono ``None`` se non ci sono voti di quel tipo:
+    Argo in quel caso manda 0.
+    """
+
+    pk_materia: str = Field(default="", alias="pk")
+    materia: str = ""   # il nome, preso da listaMaterie
+    media: float | None = Field(default=None, alias="mediaMateria")
+    media_scritta: float | None = None
+    media_orale: float | None = None
+    num_voti: int = 0
+    # Ci sono solo nelle medie per periodo. Sono pesi, non conteggi: un voto
+    # che vale metà conta 0.5.
+    num_valutazioni_scritto: float | None = None
+    num_valutazioni_orale: float | None = None
+
+    @model_validator(mode="after")
+    def _zero_vuol_dire_nessun_voto(self) -> MediaMateria:
+        if not self.num_voti:
+            self.media = None
+        if not self.media_scritta and not self.num_valutazioni_scritto:
+            self.media_scritta = None
+        if not self.media_orale and not self.num_valutazioni_orale:
+            self.media_orale = None
+        return self
+
+
+class MediePeriodo(DiDUPModel):
+    """Le medie di un periodo (``mediaPerPeriodo``): es. primo quadrimestre."""
+
+    cod_periodo: str = ""   # "1Q", "2Q", "SF"...
+    descrizione: str = ""   # preso da listaPeriodi
+    media_generale: float | None = None
+    materie: list[MediaMateria] = Field(default_factory=list)
+
+    def materia(self, cercata: str) -> MediaMateria | None:
+        """La media della materia ``cercata`` (nome o pk, maiuscole indifferenti)."""
+        return _trova_materia(self.materie, cercata)
+
+
+class Medie(DiDUPModel):
+    """Tutte le medie calcolate da Argo, le stesse che mostra il registro."""
+
+    media_generale: float | None = None
+    materie: list[MediaMateria] = Field(default_factory=list)
+    periodi: list[MediePeriodo] = Field(default_factory=list)
+    per_mese: dict[int, float] = Field(default_factory=dict)  # mese (1-12) -> media
+
+    def materia(self, cercata: str) -> MediaMateria | None:
+        """La media della materia ``cercata`` (nome o pk, maiuscole indifferenti)."""
+        return _trova_materia(self.materie, cercata)
+
+    def periodo(self, codice: str) -> MediePeriodo | None:
+        """Le medie del periodo con quel codice (es. ``"1Q"``)."""
+        return next((p for p in self.periodi if p.cod_periodo == codice), None)
+
+
+def _trova_materia(materie: list[MediaMateria], cercata: str) -> MediaMateria | None:
+    cercata = cercata.strip().casefold()
+    return next(
+        (m for m in materie if cercata in (m.pk_materia.casefold(), m.materia.casefold())),
+        None,
+    )
+
+
 class DashboardResponse(DiDUPModel):
     """Tutto quello che restituisce ``dashboard/dashboard`` (il blocco ``dati[0]``).
 
@@ -460,6 +628,45 @@ class DashboardResponse(DiDUPModel):
     lista_docenti_classe: list[Docente] = Field(default_factory=list)
     lista_periodi: list[Periodo] = Field(default_factory=list)
     prenotazioni_alunni: list[Prenotazione] = Field(default_factory=list)
+    # Le medie arrivano come dizionari indicizzati per pk: le trasforma medie().
+    media_materie: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    media_per_periodo: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    media_per_mese: dict[str, float | None] = Field(default_factory=dict)
+
+    def medie(self) -> Medie:
+        """Le medie calcolate da Argo, con i nomi di materie e periodi."""
+        nomi = {m.pk: m.materia for m in self.lista_materie}
+        ordine = {m.pk: i for i, m in enumerate(self.lista_materie)}
+
+        def materie(dati: dict[str, Any]) -> list[MediaMateria]:
+            lista = [
+                MediaMateria.model_validate({**(v or {}), "pk": pk, "materia": nomi.get(pk, "")})
+                for pk, v in dati.items()
+                if isinstance(v, dict)
+            ]
+            return sorted(lista, key=lambda m: ordine.get(m.pk_materia, len(ordine)))
+
+        descrizioni = {p.cod_periodo: p.descrizione for p in self.lista_periodi}
+        periodi = [
+            MediePeriodo(
+                cod_periodo=codice,
+                descrizione=descrizioni.get(codice, ""),
+                media_generale=(v or {}).get("mediaGenerale"),
+                materie=materie((v or {}).get("listaMaterie") or {}),
+            )
+            for codice, v in self.media_per_periodo.items()
+        ]
+        per_mese = {
+            int(mese): media
+            for mese, media in self.media_per_mese.items()
+            if str(mese).isdigit() and media is not None
+        }
+        return Medie(
+            media_generale=self.media_generale,
+            materie=materie(self.media_materie),
+            periodi=periodi,
+            per_mese=dict(sorted(per_mese.items(), key=lambda kv: (kv[0] < 9, kv[0]))),
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -573,6 +780,12 @@ class AnagraficaAlunno(DiDUPModel):
     des_comune_recapito: str = ""
     maggiorenne: bool = False
     ultima_classe: bool = False
+
+    @property
+    def data_di_nascita(self) -> date | None:
+        """La data di nascita come :class:`~datetime.date`."""
+        return _a_data(self.dat_nascita)
+
 
 
 class DettaglioProfilo(DiDUPModel):

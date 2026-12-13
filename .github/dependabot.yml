@@ -1,0 +1,13 @@
+# Dependabot apre una pull request quando escono aggiornamenti
+# (anche di sicurezza) delle dipendenze Python o delle GitHub Actions.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly

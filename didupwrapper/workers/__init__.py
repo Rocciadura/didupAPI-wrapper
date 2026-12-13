@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from .poller import DashboardPoller, EventoPoller
+from .poller import DashboardPoller, DashboardPollerSync, EventoPoller
 
-__all__ = ["DashboardPoller", "EventoPoller"]
+__all__ = ["DashboardPoller", "DashboardPollerSync", "EventoPoller"]

@@ -26,10 +26,12 @@ Pydantic v2 tipizzati.
 - [Caratteristiche](#caratteristiche)
 - [Installazione](#installazione)
 - [Guida rapida](#guida-rapida)
+- [Da terminale](#da-terminale)
 - [Cosa puoi leggere](#cosa-puoi-leggere)
 - [Filtri pronti](#filtri-pronti)
 - [Allegati della bacheca](#allegati-della-bacheca)
 - [Account con più figli](#account-con-più-figli)
+- [Non rifare il login a ogni avvio](#non-rifare-il-login-a-ogni-avvio)
 - [Notifiche sulle novità](#notifiche-sulle-novità)
 - [Timeout e server lenti](#timeout-e-server-lenti)
 - [Gestione degli errori](#gestione-degli-errori)
@@ -53,8 +55,14 @@ Pydantic v2 tipizzati.
 - Endpoint dedicati per orario del giorno, pagella, storico della bacheca,
   curriculum, dati anagrafici e colloqui, più un controllo leggero delle novità.
 - Download degli allegati della bacheca.
+- Le medie calcolate da Argo (per materia, scritto e orale, periodo e mese) e
+  date come `datetime.date`.
+- Sessione salvabile e rinnovo automatico del token: niente login completo a
+  ogni avvio.
+- Un comando da terminale (`didupwrapper voti`, `medie`, `compiti`...).
 - Supporto agli account genitore con più figli.
-- `DashboardPoller`, che ti avvisa solo quando arrivano dati nuovi.
+- `DashboardPoller`, che ti avvisa solo quando arrivano dati nuovi, anche per
+  tutti i figli e con il client sincrono.
 - Nuovi tentativi automatici quando il server è lento o irraggiungibile.
 - Pacchetto interamente tipizzato (`py.typed`).
 
@@ -127,6 +135,27 @@ viene chiusa.
 > Non scrivere mai le credenziali nel codice: usa variabili d'ambiente o un
 > gestore di segreti, come negli esempi.
 
+## Da terminale
+
+Installando il pacchetto arriva anche il comando `didupwrapper` (oppure
+`python -m didupwrapper`), per vedere i dati senza scrivere codice:
+
+```bash
+didupwrapper voti
+didupwrapper medie --periodo 1Q
+didupwrapper compiti
+didupwrapper orario 2026-12-14
+didupwrapper --json assenze      # in JSON, per altri programmi
+```
+
+I comandi sono `voti`, `medie`, `assenze`, `orario`, `compiti`, `promemoria`,
+`bacheca`, `note` e `scuola`; `didupwrapper COMANDO --help` mostra le opzioni.
+Le credenziali si leggono da `DIDUP_SCUOLA`, `DIDUP_USERNAME` e
+`DIDUP_PASSWORD`; se mancano vengono chieste, la password senza mostrarla.
+Con `--file-sessione sessione.json` dal secondo avvio non serve più la
+password (vedi [Non rifare il login a ogni avvio](#non-rifare-il-login-a-ogni-avvio)).
+Per gli account con più figli c'è `--profilo NOME`.
+
 ## Cosa puoi leggere
 
 Tutti i metodi esistono sia su `DiDUPClient` (con `await`) sia su
@@ -142,6 +171,7 @@ scarica una volta e le chiamate successive usano la copia in cache.
 | `get_dashboard(forza_refresh=False)` | Tutti i dati insieme (`DashboardResponse`) |
 | `get_voti()` | Voti (`list[Voto]`) |
 | `get_media_generale()` | Media complessiva (`float \| None`) |
+| `get_medie()` | Le medie di Argo: per materia, scritto e orale, periodo e mese (`Medie`) |
 | `get_assenze()` | Assenze, ritardi e uscite (`list[EventoAppello]`) |
 | `get_registro()` | Registro delle lezioni, con i compiti (`list[RegistroLezione]`) |
 | `get_note_disciplinari()` | Note disciplinari (`list[NotaDisciplinare]`, il testo è in `nota.testo`) |
@@ -157,6 +187,52 @@ scarica una volta e le chiamate successive usano la copia in cache.
 
 Per avere dati aggiornati usa `get_dashboard(forza_refresh=True)` oppure
 `invalida_cache()`.
+
+### Medie
+
+`get_medie()` restituisce le medie calcolate da Argo, le stesse che vedi sul
+registro. Arrivano con la dashboard, quindi non costano richieste in più.
+
+```python
+medie = await didup.get_medie()
+print("Media generale:", medie.media_generale)
+
+for m in medie.materie:
+    print(m.materia, m.media, "scritto:", m.media_scritta, "orale:", m.media_orale)
+
+italiano = medie.materia("italiano")            # per nome o pk
+primo_q = medie.periodo("1Q")                   # le medie di un periodo
+print(primo_q.media_generale, primo_q.materia("matematica").media)
+print(medie.per_mese)                           # {9: 6.1, 10: 6.4, ...}
+```
+
+`media_scritta` e `media_orale` sono `None` se non ci sono voti di quel tipo
+(Argo in quel caso manda 0). La media semplice calcolata sui voti resta
+disponibile con `didup.voti.media_per_materia(pk)`.
+
+### Date
+
+Le date arrivano da Argo come stringhe (`voto.dat_giorno == "2026-12-11"`).
+Ogni modello ha anche una proprietà che restituisce un `datetime.date`, comoda
+per ordinare e filtrare:
+
+```python
+from datetime import date, timedelta
+
+settimana_scorsa = date.today() - timedelta(days=7)
+recenti = [v for v in await didup.get_voti() if v.giorno and v.giorno >= settimana_scorsa]
+```
+
+| Modello | Proprietà |
+|---|---|
+| `Voto`, `EventoAppello`, `RegistroLezione`, `NotaDisciplinare`, `Promemoria`, `ComunicazioneBacheca`, `FileBachecaAlunno`, `FuoriClasse`, `SlotRicevimento` | `giorno` |
+| `EventoAppello` | `giorno_giustificazione` |
+| `Compito` | `giorno_consegna` |
+| `ComunicazioneBacheca` | `scadenza` |
+| `Periodo` | `inizio`, `fine` |
+| `AnagraficaAlunno` | `data_di_nascita` |
+
+Se il campo è vuoto o non è una data valida, la proprietà vale `None`.
 
 ### Endpoint dedicati
 
@@ -311,6 +387,38 @@ corrisponde a più di uno, solleva `DiDUPError`. Cambiando profilo la cache
 della dashboard si svuota. Il profilo scelto resta attivo anche quando il
 client rifà il login perché la sessione è scaduta.
 
+## Non rifare il login a ogni avvio
+
+Il login completo richiede diversi passaggi. Per uno script che gira spesso
+(ogni ora, o a ogni avvio del PC) conviene salvare la sessione:
+
+```python
+async with DiDUPClient(
+    os.environ["DIDUP_SCUOLA"],
+    os.environ["DIDUP_USERNAME"],
+    os.environ["DIDUP_PASSWORD"],
+    file_sessione="sessione.json",
+) as didup:
+    ...
+```
+
+Al primo avvio il client fa il login e salva il token in `sessione.json`; agli
+avvii successivi lo riusa. Quando scade (dopo qualche ora) lo **rinnova con il
+refresh token**, senza password, e risalva il file. Solo se anche il rinnovo
+non va (per esempio dopo molti giorni) rifà il login completo, se gli hai
+passato le credenziali; altrimenti solleva `AuthError`.
+
+Se preferisci gestire tu il salvataggio, usa `didup.esporta_sessione()` (un
+dizionario JSON) e il parametro `sessione=`. In quel caso risalva la sessione
+dopo l'uso: il refresh token cambia a ogni rinnovo.
+
+> [!WARNING]
+> Il file di sessione dà accesso al registro come la password: non metterlo
+> in un repository e non condividerlo. Argo dà un refresh token nuovo a ogni
+> rinnovo e invalida quello vecchio: **non usare lo stesso file da due
+> programmi contemporaneamente**, o uno dei due rinnoverà il token
+> dell'altro e la sessione verrà chiusa (si riparte con il login completo).
+
 ## Notifiche sulle novità
 
 `DashboardPoller` controlla il registro a intervalli regolari e chiama le tue
@@ -360,6 +468,36 @@ Come funziona:
   consecutivi l'attesa raddoppia, fino a `attesa_max_errori` secondi (default
   un'ora). Con un `429` rispetta il `retry_after` del server. Così una
   password sbagliata non diventa un tentativo di login ogni pochi minuti.
+
+### Tutti i figli
+
+Con `tutti_i_profili=True` il poller controlla a ogni giro tutti i figli
+dell'account, ognuno con il suo stato, e alla fine rimette attivo il profilo
+che c'era prima. Per sapere di chi sono le novità usa
+`poller.profilo_corrente` dentro le callback, oppure `evento.profilo` in
+`on_evento`:
+
+```python
+async def on_evento(evento):
+    print(evento.profilo.nome_completo, "-", len(evento.nuovi_voti), "voti nuovi")
+
+poller = DashboardPoller(didup, tutti_i_profili=True, on_evento=on_evento)
+```
+
+### Con il client sincrono
+
+`DashboardPollerSync` accetta gli stessi parametri. `start()` blocca finché
+non chiami `stop()` (da una callback o da un altro thread) o premi Ctrl+C:
+
+```python
+from didupwrapper import DashboardPollerSync, DiDUPClientSync
+
+with DiDUPClientSync(scuola, utente, password) as didup:
+    poller = DashboardPollerSync(
+        didup, intervallo=600, on_nuovi_voti=lambda nuovi: print(len(nuovi), "voti nuovi")
+    )
+    poller.start()
+```
 
 ### Non perdere le novità tra un avvio e l'altro
 

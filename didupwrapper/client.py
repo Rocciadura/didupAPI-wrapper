@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
@@ -56,6 +57,7 @@ from .models import (
     EventoAppello,
     FuoriClasse,
     Materia,
+    Medie,
     NotaDisciplinare,
     OraLezione,
     Periodo,
@@ -110,6 +112,27 @@ _TASSE_PATH = "pagamenti/listatassealunni"
 _DATA_INIZIO_DEFAULT = "2000-01-01 00:00:00.000"
 
 
+def _leggi_file_sessione(percorso: Path) -> SessioneToken | None:
+    """La sessione salvata in ``percorso``, o ``None`` se non c'è o non si legge."""
+    try:
+        return SessioneToken.importa(json.loads(percorso.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, TypeError) as exc:
+        logger.warning("File di sessione %s non leggibile (%s): lo ignoro", percorso, exc)
+        return None
+
+
+def _scrivi_file_sessione(percorso: Path, sessione: SessioneToken) -> None:
+    """Salva la sessione in modo atomico, leggibile solo dall'utente (dove si può)."""
+    percorso.parent.mkdir(parents=True, exist_ok=True)
+    temporaneo = percorso.with_name(percorso.name + ".tmp")
+    descrittore = os.open(temporaneo, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descrittore, "w", encoding="utf-8") as f:
+        json.dump(sessione.esporta(), f)
+    os.replace(temporaneo, percorso)
+
+
 @dataclass(frozen=True)
 class Profilo:
     """Un profilo dell'account: con un account genitore ce n'è uno per figlio.
@@ -162,6 +185,11 @@ class DiDUPClient:
     arriva un :class:`~didupwrapper.exceptions.NetworkError` (o un
     :class:`~didupwrapper.exceptions.RequestTimeoutError`). Con
     ``tentativi=0`` non si riprova mai.
+
+    Per non rifare il login a ogni avvio passa ``file_sessione``: il token
+    viene letto da lì all'avvio e risalvato ogni volta che cambia. Quando
+    scade viene rinnovato con il refresh token, senza password. In
+    alternativa usa :meth:`esporta_sessione` e il parametro ``sessione``.
     """
 
     def __init__(
@@ -177,6 +205,8 @@ class DiDUPClient:
         access_token: str | None = None,
         version: str | None = None,
         auto_versione: bool = False,
+        sessione: dict[str, Any] | None = None,
+        file_sessione: str | os.PathLike[str] | None = None,
     ) -> None:
         if tentativi < 0:
             raise ValueError("tentativi deve essere >= 0")
@@ -192,8 +222,21 @@ class DiDUPClient:
             if codice_scuola is not None and username is not None and password is not None
             else None
         )
-        sessione = SessioneToken(access_token=access_token) if access_token else None
-        self._auth = Autenticatore(credenziali, self._config, sessione=sessione, timeout=timeout)
+        self._file_sessione = Path(file_sessione) if file_sessione is not None else None
+        token: SessioneToken | None = None
+        if sessione is not None:
+            token = SessioneToken.importa(sessione)
+        elif self._file_sessione is not None:
+            token = _leggi_file_sessione(self._file_sessione)
+        if token is None and access_token:
+            token = SessioneToken(access_token=access_token)
+        self._auth = Autenticatore(
+            credenziali,
+            self._config,
+            sessione=token,
+            timeout=timeout,
+            on_sessione=self._salva_sessione if self._file_sessione is not None else None,
+        )
 
         self._proprio_http = http_client is None
         self._http = http_client or httpx.AsyncClient(
@@ -361,16 +404,38 @@ class DiDUPClient:
         scelto = scelti[0]
         if scelto.disabilitato:
             raise DiDUPError(f"Il profilo #{scelto.indice} è disabilitato")
-        self._indice_profilo = scelto.indice
-        self._token_profilo = scelto.token
-        self._login_data = self._profili_login[scelto.indice]
-        self.invalida_cache()
+        self._attiva_profilo(scelto)
         return scelto
+
+    def _attiva_profilo(self, profilo: Profilo) -> None:
+        """Rende attivo ``profilo`` (già letto con :meth:`get_profili`), senza richieste."""
+        if self._indice_profilo == profilo.indice and self._login_data is not None:
+            return
+        self._indice_profilo = profilo.indice
+        self._token_profilo = profilo.token
+        self._login_data = self._profili_login[profilo.indice]
+        self.invalida_cache()
 
     @property
     def indice_profilo(self) -> int:
         """L'indice del profilo attivo (0 se non ne hai scelto uno)."""
         return self._indice_profilo
+
+    def esporta_sessione(self) -> dict[str, Any]:
+        """Il token attuale come dizionario salvabile in JSON.
+
+        Ripassalo come ``sessione=`` a un nuovo client per ripartire senza
+        login. Contiene i token di accesso: tienilo al sicuro come una
+        password. Il refresh token cambia a ogni rinnovo, quindi va risalvato
+        dopo l'uso (con ``file_sessione`` succede da solo).
+        """
+        if self._auth.sessione is None:
+            raise DiDUPError("Nessuna sessione da esportare: fai prima il login")
+        return self._auth.sessione.esporta()
+
+    def _salva_sessione(self, sessione: SessioneToken) -> None:
+        assert self._file_sessione is not None
+        _scrivi_file_sessione(self._file_sessione, sessione)
 
     @property
     def autenticato(self) -> bool:
@@ -402,7 +467,7 @@ class DiDUPClient:
                     # Il token OAuth è scaduto (o non c'è ancora): ne prendiamo
                     # uno nuovo. Il vecchio x-auth-token era legato alla sessione
                     # precedente, quindi rifacciamo anche il login dell'app.
-                    await self._con_ritentativi(lambda: self._auth.login(self._http))
+                    await self._con_ritentativi(lambda: self._auth.assicura_sessione(self._http))
                     if self._login_data is not None and path != _LOGIN_PATH:
                         self._login_data = None
                         await self._login_applicativo()
@@ -644,6 +709,10 @@ class DiDUPClient:
 
     async def get_media_generale(self) -> float | None:
         return (await self.get_dashboard()).media_generale
+
+    async def get_medie(self) -> Medie:
+        """Le medie calcolate da Argo: generale, per materia, per periodo e per mese."""
+        return await self.voti.medie()
 
     # ------------------------------------------------------------------ #
     # Endpoint dedicati (non passano dalla dashboard e non usano la cache) #
@@ -890,8 +959,14 @@ class DiDUPClientSync:
     def get_ricevimenti_prenotati(self) -> list[RicevimentoPrenotato]:
         return self._run(self._async.get_ricevimenti_prenotati())
 
+    def esporta_sessione(self) -> dict[str, Any]:
+        return self._async.esporta_sessione()
+
     def get_media_generale(self) -> float | None:
         return self._run(self._async.get_media_generale())
+
+    def get_medie(self) -> Medie:
+        return self._run(self._async.get_medie())
 
     def get_orario_giorno(
         self, giorno: date | str | None = None, *, anche_ore_vuote: bool = False
