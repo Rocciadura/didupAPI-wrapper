@@ -200,6 +200,12 @@ async def test_poller_notifica_solo_le_novita():
     )
     route = respx.post(f"{BASE_URL}dashboard/dashboard")
     route.mock(return_value=httpx.Response(200, json=DASHBOARD_RESPONSE))
+    # Il poller chiede prima se ci sono novità (controllo leggero).
+    novita = respx.post(f"{BASE_URL}dashboard/what").mock(
+        return_value=httpx.Response(
+            200, json={"success": True, "data": {"dati": [{"isModificato": True}]}}
+        )
+    )
 
     ricevuti: list = []
 
@@ -224,6 +230,7 @@ async def test_poller_notifica_solo_le_novita():
         evento = await poller.tick()
         assert [v.cod_codice for v in ricevuti] == ["9"]
         assert evento.ha_novita
+        assert novita.call_count == 1
 
 
 LOGIN_DUE_FIGLI = {

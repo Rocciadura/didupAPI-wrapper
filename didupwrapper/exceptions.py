@@ -7,6 +7,8 @@ un problema di login da un rate limit senza dover leggere i codici HTTP.
 
 from __future__ import annotations
 
+import html
+import re
 from typing import Any
 
 import httpx
@@ -145,15 +147,34 @@ def from_response(response: httpx.Response, *, url: str | None = None) -> DiDUPE
     return DiDUPError(message, status_code=status, payload=payload, request_url=url)
 
 
+# Oltre questa lunghezza il testo dell'errore viene accorciato: il corpo
+# completo resta comunque in ``payload``.
+_MAX_MESSAGGIO = 200
+_TITOLO_HTML = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+_TAG_HTML = re.compile(r"<[^>]+>")
+
+
 def _estrai_messaggio(payload: Any) -> str | None:
     if isinstance(payload, dict):
-        for chiave in ("msg", "message", "error", "errore", "messaggio"):
+        # "detail" e "title" sono quelli delle risposte di errore di Spring.
+        for chiave in ("msg", "message", "error", "errore", "messaggio", "detail", "title"):
             valore = payload.get(chiave)
             if isinstance(valore, str) and valore.strip():
-                return valore
+                return _accorcia(valore)
     if isinstance(payload, str) and payload.strip():
-        return payload.strip()
+        testo = payload.strip()
+        if testo.startswith("<"):
+            # Una pagina HTML (manutenzione, errore del gateway): basta il titolo.
+            titolo = _TITOLO_HTML.search(testo)
+            testo = titolo.group(1) if titolo else _TAG_HTML.sub(" ", testo)
+            testo = " ".join(html.unescape(testo).split())
+        return _accorcia(testo) or None
     return None
+
+
+def _accorcia(testo: str) -> str:
+    testo = testo.strip()
+    return testo if len(testo) <= _MAX_MESSAGGIO else testo[: _MAX_MESSAGGIO - 1] + "…"
 
 
 def _parse_retry_after(value: str | None) -> float | None:

@@ -116,6 +116,7 @@ class Allegato(DiDUPModel):
 # Modelli principali                                                           #
 # --------------------------------------------------------------------------- #
 class Voto(DiDUPModel):
+    pk: str = ""
     dat_evento: str = ""
     dat_giorno: str = ""
     valore: float | None = None
@@ -135,9 +136,23 @@ class Voto(DiDUPModel):
     pk_periodo: str = ""
     tipo_valutazione: str | None = None
     fa_meno_media: bool = False
-    cod_tipo: str = ""
+    cod_tipo: str = ""            # "V" = voto, "N" = annotazione (es. "G", "AM")
 
     _v_fa_meno_media = field_validator("fa_meno_media", mode="before")(_si_no_to_bool)
+
+    @property
+    def conta_nella_media(self) -> bool:
+        """True se il voto entra nella media, come la calcola Argo.
+
+        Restano fuori i voti senza valore, quelli segnati "fa meno media" e le
+        annotazioni (``codTipo == "N"``, come "G" o "AM"), che Argo manda con
+        valore 0.
+        """
+        return (
+            self.valore is not None
+            and not self.fa_meno_media
+            and self.cod_tipo.upper() != "N"
+        )
 
     @property
     def is_scritto(self) -> bool:
@@ -149,6 +164,7 @@ class Voto(DiDUPModel):
 
 
 class EventoAppello(DiDUPModel):
+    pk: str = ""
     cod_evento: str = ""          # "A" = Assenza, "I" = Ritardo, "U" = Uscita
     data: str = ""
     dat_evento: str = ""
@@ -178,6 +194,7 @@ class EventoAppello(DiDUPModel):
 
 
 class RegistroLezione(DiDUPModel):
+    pk: str = ""
     dat_giorno: str = ""
     dat_evento: str = ""
     docente: str = ""
@@ -198,6 +215,7 @@ class NotaDisciplinare(DiDUPModel):
     :attr:`testo`, che ripiega sugli altri campi se quello manca.
     """
 
+    pk: str = ""
     data: str = ""
     dat_giorno: str = ""
     dat_evento: str = ""
@@ -223,6 +241,7 @@ class NotaDisciplinare(DiDUPModel):
 
 
 class Promemoria(DiDUPModel):
+    pk: str = ""
     dat_evento: str = ""
     dat_giorno: str = ""
     des_annotazioni: str = ""
@@ -271,6 +290,7 @@ class FileBachecaAlunno(DiDUPModel):
 
 
 class FuoriClasse(DiDUPModel):
+    pk: str = ""
     dat_evento: str = ""
     data: str = ""
     descrizione: str = ""

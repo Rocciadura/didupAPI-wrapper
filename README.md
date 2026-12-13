@@ -229,6 +229,10 @@ print(len(await didup.assenze.da_giustificare()), "assenze da giustificare")
 print(len(await didup.bacheca.da_leggere()), "comunicazioni da leggere")
 ```
 
+`media_per_materia()` la calcola come Argo: restano fuori le annotazioni senza
+voto, come "G" o "AM" (Argo le manda con valore 0 e `codTipo` "N"), e i voti
+segnati "fa meno media". Per sapere se un voto conta usa `voto.conta_nella_media`.
+
 I filtri lavorano sulla dashboard in cache, quindi non fanno richieste in più.
 Fa eccezione `didup.ricevimento`, che ogni volta chiama `ricevimento/load`.
 Le date (`del_giorno`) vanno passate nello stesso formato dei campi del
@@ -283,7 +287,7 @@ client rifà il login perché la sessione è scaduta.
 
 ## Notifiche sulle novità
 
-`DashboardPoller` riscarica la dashboard a intervalli regolari e chiama le tue
+`DashboardPoller` controlla il registro a intervalli regolari e chiama le tue
 callback (funzioni normali o coroutine) solo con gli elementi nuovi. Al primo
 giro registra lo stato iniziale senza avvisare, a meno di passare
 `emetti_al_primo_giro=True`.
@@ -299,10 +303,57 @@ poller = DashboardPoller(didup, intervallo=600, on_nuovi_voti=on_nuovi_voti)
 await poller.start()  # continua finché qualcuno non chiama poller.stop()
 ```
 
-Le callback disponibili sono `on_nuovi_voti`, `on_nuove_assenze`,
-`on_nuove_comunicazioni`, `on_nuove_note` e `on_nuovi_promemoria`. C'è anche
-`on_evento`, che riceve un `EventoPoller` con tutte le novità del giro. Per un
-solo giro, senza ciclo, usa `await poller.tick()`.
+Le callback disponibili sono:
+
+| Callback | Riceve |
+|---|---|
+| `on_nuovi_voti` | `list[Voto]` |
+| `on_nuove_assenze` | `list[EventoAppello]` |
+| `on_nuove_comunicazioni` | `list[ComunicazioneBacheca]` |
+| `on_nuove_note` | `list[NotaDisciplinare]` |
+| `on_nuovi_promemoria` | `list[Promemoria]` |
+| `on_nuovi_compiti` | `list[RegistroLezione]`: le lezioni con compiti nuovi, che sono in `lezione.compiti` |
+| `on_evento` | un `EventoPoller` con tutte le novità del giro |
+
+Per un solo giro, senza ciclo, usa `await poller.tick()`.
+
+Come funziona:
+
+- **Controllo leggero.** A ogni giro il poller chiede prima al server se c'è
+  qualcosa di nuovo (`controlla_novita()`) e riscarica la dashboard solo se
+  serve. Per sicurezza la riscarica comunque almeno una volta ogni
+  `refresh_completo_ogni` secondi (default un'ora). Si disattiva con
+  `controllo_leggero=False`.
+- **Elementi riconosciuti dalla `pk`.** Ogni elemento di Argo ha un
+  identificativo univoco: due voti uguali nello stesso giorno sono due
+  notifiche, e un elemento visto non viene segnalato di nuovo.
+- **Callback indipendenti.** Se una callback va in errore l'errore viene
+  registrato nel log e le altre partono lo stesso. Gli elementi restano
+  comunque "visti", per non ripetere all'infinito la stessa notifica.
+- **Errori.** Se un giro fallisce il poller va avanti; dopo errori
+  consecutivi l'attesa raddoppia, fino a `attesa_max_errori` secondi (default
+  un'ora). Con un `429` rispetta il `retry_after` del server. Così una
+  password sbagliata non diventa un tentativo di login ogni pochi minuti.
+
+### Non perdere le novità tra un avvio e l'altro
+
+Salva lo stato quando il programma si ferma e ripassalo alla prossima
+partenza: il poller saprà cosa avevi già visto e ti segnalerà subito quello
+che è arrivato nel frattempo.
+
+```python
+import json
+from pathlib import Path
+
+file_stato = Path("stato_poller.json")
+stato = json.loads(file_stato.read_text()) if file_stato.exists() else None
+
+poller = DashboardPoller(didup, on_nuovi_voti=on_nuovi_voti, stato=stato)
+try:
+    await poller.start()
+finally:
+    file_stato.write_text(json.dumps(poller.esporta_stato()))
+```
 
 L'intervallo predefinito è di 300 secondi. Non scendere sotto qualche minuto:
 il servizio è fatto per famiglie e studenti, non per interrogazioni continue.

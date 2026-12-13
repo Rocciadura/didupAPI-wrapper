@@ -35,14 +35,15 @@ class VotiEndpoint(BaseEndpoint):
     async def media_per_materia(self, pk_materia: str) -> float | None:
         """La media semplice dei voti di una materia.
 
-        Conta solo i voti che hanno un valore numerico e che fanno media
-        (quelli segnati "fa meno media" restano fuori). Se non ce n'è
-        nessuno restituisce ``None``.
+        Conta solo i voti che entrano nella media (vedi
+        :attr:`~didupwrapper.models.Voto.conta_nella_media`): restano fuori
+        le annotazioni come "G" e "AM" e i voti segnati "fa meno media".
+        Se non ce n'è nessuno restituisce ``None``.
         """
         valori = [
             v.valore
             for v in await self.per_materia(pk_materia)
-            if v.valore is not None and not v.fa_meno_media
+            if v.conta_nella_media and v.valore is not None
         ]
         if not valori:
             return None
